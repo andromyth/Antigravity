@@ -1,0 +1,4 @@
+-keep class com.antigravity.app.data.** { *; }
+-keepnames class kotlinx.serialization.** { *; }
+-dontwarn androidx.credentials.**
+-dontwarn com.google.android.gms.auth.api.signin.**

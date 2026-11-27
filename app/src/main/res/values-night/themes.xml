@@ -1,0 +1,7 @@
+<resources>
+  <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="colorPrimary">#6C63FF</item>
+    <item name="colorPrimaryContainer">#372E63</item>
+    <item name="android:windowBackground">#121212</item>
+  </style>
+</resources>

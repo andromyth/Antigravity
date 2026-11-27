@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:orientation="vertical"
+  android:padding="16dp">
+
+  <TextView android:id="@+id/status"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Not authenticated" android:textStyle="bold"/>
+
+  <Button android:id="@+id/btn_signin" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Sign in with Google"/>
+  <Button android:id="@+id/btn_apikey" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Enter Gemini API key"/>
+  <Button android:id="@+id/btn_new" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="New conversation"/>
+  <Button android:id="@+id/btn_artifacts" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Show artifacts"/>
+
+  <EditText android:id="@+id/input"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:hint="Ask Antigravity..." android:maxLines="3"/>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <Button android:id="@+id/btn_send" android:layout_width="0dp" android:layout_weight="1" android:text="Send"/>
+    <Button android:id="@+id/btn_stop" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Stop"/>
+  </LinearLayout>
+
+  <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <TextView android:id="@+id/messages"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:textIsSelectable="true"/>
+  </ScrollView>
+</LinearLayout>

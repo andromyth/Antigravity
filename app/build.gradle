@@ -1,0 +1,64 @@
+apply plugin: 'com.android.application'
+
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file('keystore.properties')
+if (keystoreFile.exists()) {
+  keystoreFile.withInputStream { keystoreProps.load(it) }
+}
+
+android {
+  namespace 'com.antigravity.app'
+  compileSdk 35
+  defaultConfig {
+    applicationId 'com.antigravity.app'
+    minSdk 26
+    targetSdk 35
+    versionCode 1
+    versionName '1.0.0'
+    vectorDrawables.useSupportLibrary true
+  }
+  signingConfigs {
+    release {
+      if (keystoreFile.exists()) {
+        storeFile file(keystoreProps['storeFile'])
+        storePassword keystoreProps['storePassword']
+        keyAlias keystoreProps['keyAlias']
+        keyPassword keystoreProps['keyPassword']
+      }
+    }
+  }
+  buildTypes {
+    release {
+      minifyEnabled false
+      signingConfig signingConfigs.release
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+    }
+    debug {
+      applicationIdSuffix '.debug'
+      debuggable true
+    }
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_1_8
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+  buildFeatures { buildConfig true }
+  packaging {
+    resources {
+      excludes += '/META-INF/{AL2.0,LGPL2.1,notice}/**'
+    }
+  }
+}
+
+dependencies {
+  implementation 'androidx.appcompat:appcompat:1.7.0'
+  implementation 'androidx.core:core-ktx:1.13.1'
+  implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.2'
+  implementation 'com.google.android.material:material:1.12.0'
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  implementation 'com.squareup.okhttp3:okhttp-sse:4.12.0'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+  implementation 'io.coil-kt:coil:2.7.0'
+  implementation 'org.apache.commons:commons-compress:1.27.1'
+  implementation 'com.google.android.gms:play-services-auth:21.2.0'
+}

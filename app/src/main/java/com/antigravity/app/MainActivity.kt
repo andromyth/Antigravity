@@ -1,0 +1,194 @@
+package com.antigravity.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.DialogInterface
+import android.content.Intent
+import android.os.Bundle
+import android.text.method.ScrollingMovementMethod
+import android.util.Base64
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.ScrollView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.lifecycle.lifecycleScope
+import com.antigravity.app.data.ArtifactManager
+import com.antigravity.app.data.AuthRepository
+import com.antigravity.app.data.ConversationStore
+import com.antigravity.app.data.CreateRequest
+import com.antigravity.app.data.InputPart
+import com.antigravity.app.data.InteractionsApi
+import com.antigravity.app.data.InteractionEvent
+import com.antigravity.app.data.defaultClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : AppCompatActivity() {
+  private lateinit var auth: AuthRepository
+  private lateinit var store: ConversationStore
+  private lateinit var api: InteractionsApi
+  private lateinit var artifacts: ArtifactManager
+
+  private lateinit var status: TextView
+  private lateinit var btnSignIn: Button
+  private lateinit var btnApiKey: Button
+  private lateinit var btnNew: Button
+  private lateinit var btnArtifacts: Button
+  private lateinit var input: EditText
+  private lateinit var btnSend: Button
+  private lateinit var btnStop: Button
+  private lateinit var messages: TextView
+
+  private var conversationId: Long? = null
+  private var interactionId: String? = null
+  private var environmentId: String? = null
+  private var working = false
+  private val log = StringBuilder()
+
+  private val signInLauncher = registerForActivityResult(StartActivityForResult()) { data ->
+    val account = auth.parseSignIn(data?.data)
+    if (account != null) {
+      auth.setGoogleSignedIn(account.email)
+      refreshUi()
+      Toast.makeText(this, "Signed in as ${account.email}", Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    setContentView(R.layout.activity_main)
+    auth = AuthRepository(applicationContext)
+    store = ConversationStore()
+    api = InteractionsApi(defaultClient(), auth.currentAuth())
+    artifacts = ArtifactManager(applicationContext)
+
+    status = findViewById(R.id.status)
+    btnSignIn = findViewById(R.id.btn_signin)
+    btnApiKey = findViewById(R.id.btn_apikey)
+    btnNew = findViewById(R.id.btn_new)
+    btnArtifacts = findViewById(R.id.btn_artifacts)
+    input = findViewById(R.id.input)
+    btnSend = findViewById(R.id.btn_send)
+    btnStop = findViewById(R.id.btn_stop)
+    messages = findViewById(R.id.messages)
+    messages.movementMethod = ScrollingMovementMethod()
+
+    btnSignIn.setOnClickListener {
+      val intent = auth.signInClient(this).signInIntent
+      signInLauncher.launch(intent)
+    }
+    btnApiKey.setOnClickListener {
+      val edit = EditText(this)
+      edit.hint = "Gemini API key"
+      edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+      AlertDialog.Builder(this).setTitle("Enter API key").setView(edit)
+        .setPositiveButton("Save") { _, _ ->
+          auth.setApiKey(edit.text.toString())
+          api = InteractionsApi(defaultClient(), auth.currentAuth())
+          refreshUi()
+          Toast.makeText(this, "API key saved", Toast.LENGTH_SHORT).show()
+        }.setNegativeButton("Cancel", null).show()
+    }
+    btnNew.setOnClickListener {
+      lifecycleScope.launch {
+        conversationId = store.create("New conversation")
+        interactionId = null; environmentId = null
+        log.setLength(0); messages.text = ""
+        store.updateConversation(conversationId!!, status = "idle")
+        refreshUi()
+      }
+    }
+    btnArtifacts.setOnClickListener {
+      if (environmentId == null) { Toast.makeText(this, "No environment yet", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+      lifecycleScope.launch {
+        try {
+          val tar = artifacts.download(environmentId!!, api)
+          val files = artifacts.extract(tar, environmentId!!)
+          val names = files.joinToString("\n") { it.name }
+          runOnUiThread {
+            AlertDialog.Builder(this@MainActivity).setTitle("Artifacts (${files.size})")
+              .setMessage(if (names.isNotBlank()) names else "(no files)")
+              .setPositiveButton("OK", null).show()
+          }
+        } catch (e: Exception) {
+          runOnUiThread { Toast.makeText(this@MainActivity, "Artifact error: ${e.message}", Toast.LENGTH_LONG).show() }
+        }
+      }
+    }
+    btnSend.setOnClickListener {
+      val text = input.text.toString().trim()
+      if (text.isNotEmpty() && !working) { input.text.clear(); send(text) }
+    }
+    btnStop.setOnClickListener {
+      working = false
+      lifecycleScope.launch { interactionId?.let { api.cancelInteraction(it) } }
+      refreshUi()
+    }
+
+    refreshUi()
+  }
+
+  private fun refreshUi() {
+    val authenticated = auth.currentAuth() !== com.antigravity.app.data.AuthMode.None
+    status.text = "Auth: ${if (authenticated) "ready" else "not configured"}  Env: ${environmentId ?: "none"}"
+    val showChat = authenticated
+    listOf(btnNew, btnArtifacts, input, btnSend, btnStop, messages).forEach { it.visibility = if (showChat) android.view.View.VISIBLE else android.view.View.GONE }
+    listOf(btnSignIn, btnApiKey).forEach { it.visibility = if (authenticated) android.view.View.GONE else android.view.View.VISIBLE }
+    btnSend.isEnabled = authenticated && !working
+    btnStop.isEnabled = working
+    btnArtifacts.isEnabled = authenticated && environmentId != null
+  }
+
+  private fun send(text: String) {
+    working = true; refreshUi()
+    appendLog("You: $text\n\n")
+    lifecycleScope.launch {
+      if (conversationId == null) conversationId = store.create("New conversation")
+      store.addMessage(conversationId!!, "user", text)
+      store.updateConversation(conversationId!!, status = "running")
+      val parts = listOf(InputPart("text", text = text))
+      val req = CreateRequest(input = parts, environment = environmentId ?: "remote", previousInteractionId = interactionId, stream = true)
+      var assistant = ""
+      try {
+        api.streamInteraction(req) { event ->
+          when (event) {
+            is InteractionEvent.Created -> {
+              interactionId = event.id
+              store.updateConversation(conversationId!!, interactionId = event.id)
+            }
+            is InteractionEvent.StepDelta -> {
+              val t = event.text ?: ""
+              assistant += t
+              runOnUiThread { appendLog("Antigravity: $t") }
+            }
+            is InteractionEvent.Completed -> {
+              environmentId = event.environmentId
+              store.updateConversation(conversationId!!, environmentId = event.environmentId, status = event.status)
+              if (assistant.isNotEmpty()) store.addMessage(conversationId!!, "assistant", assistant)
+              else event.outputText?.let { store.addMessage(conversationId!!, "assistant", it) }
+            }
+            is InteractionEvent.Error -> runOnUiThread { appendLog("\n[error] ${event.message}\n") }
+            else -> Unit
+          }
+        }
+      } catch (e: Exception) {
+        runOnUiThread { appendLog("\n[error] ${e.message}\n") }
+      }
+      working = false
+      runOnUiThread { refreshUi(); appendLog("\n---\n") }
+    }
+  }
+
+  private fun appendLog(s: String) {
+    log.append(s)
+    runOnUiThread {
+      messages.text = log.toString()
+      (messages.parent as? ScrollView)?.smoothScrollTo(0, messages.bottom)
+    }
+  }
+}

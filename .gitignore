@@ -1,0 +1,12 @@
+graphify-out/
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+*.keystore
+*.jks
+**/generated/
+**/build/
+keystore.properties
+*.aab
