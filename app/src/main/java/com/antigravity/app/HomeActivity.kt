@@ -117,8 +117,7 @@ class HomeActivity : AppCompatActivity() {
   }
 
   private fun openProject(p: Project) {
-    val localPath = File(filesDir, "projects").absolutePath
-    val localWorkspace = p.path == localPath || p.path.startsWith(localPath + File.separator)
+    val localWorkspace = p.path == "/root/project" || p.path.startsWith("/root/project/")
     startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java)
       .putExtra("cwd", p.path)
       .putExtra("local_debian", localWorkspace))
@@ -145,7 +144,7 @@ class HomeActivity : AppCompatActivity() {
               name.error = "That project already exists or cannot be created"
               return@setOnClickListener
             }
-            val project = ProjectsStore.add(this, folder, dir.absolutePath)
+            val project = ProjectsStore.add(this, folder, "/root/project/$folder")
             dialog.dismiss()
             Toast.makeText(this, "Created ${project.name}", Toast.LENGTH_SHORT).show()
             buildDeck()
@@ -198,6 +197,7 @@ class HomeActivity : AppCompatActivity() {
   private fun cloneRepository(remote: String, folder: String) {
     val projects = File(filesDir, "projects")
     val target = File(projects, folder)
+    val guestTarget = "/root/project/$folder"
     if (target.exists()) {
       Toast.makeText(this, "A project named $folder already exists", Toast.LENGTH_LONG).show()
       return
@@ -227,12 +227,12 @@ class HomeActivity : AppCompatActivity() {
           }
           val command = "set -e; if [ -n \"\$GH_TOKEN\" ]; then " +
             "AUTH=\$(printf %s \"x-access-token:\$GH_TOKEN\" | base64 -w0); " +
-            "git -c http.extraheader=\"AUTHORIZATION: basic \$AUTH\" clone -- ${shellQuote(remote)} ${shellQuote(target.absolutePath)}; " +
-            "else git clone -- ${shellQuote(remote)} ${shellQuote(target.absolutePath)}; fi"
+            "git -c http.extraheader=\"AUTHORIZATION: basic \$AUTH\" clone -- ${shellQuote(remote)} ${shellQuote(guestTarget)}; " +
+            "else git clone -- ${shellQuote(remote)} ${shellQuote(guestTarget)}; fi"
           val output = StringBuilder()
           val code = Debian.runGuest(this@HomeActivity, command, output, 900)
           if (code == 0 && File(target, ".git").isDirectory) {
-            true to target.absolutePath
+            true to guestTarget
           } else {
             target.deleteRecursively()
             false to output.toString().takeLast(1800).ifBlank { "git clone exited with code $code" }
