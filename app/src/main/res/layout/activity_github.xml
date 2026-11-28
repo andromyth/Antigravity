@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:fillViewport="true">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView android:id="@+id/status"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:text="GitHub Actions" android:textStyle="bold" android:paddingBottom="8dp"/>
+
+    <EditText android:id="@+id/pat"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="GitHub PAT (fine-grained or classic)"
+      android:inputType="textPassword"/>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <Button android:id="@+id/btn_save_token" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="Save token"/>
+      <Button android:id="@+id/btn_verify" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="Verify"/>
+    </LinearLayout>
+
+    <EditText android:id="@+id/owner"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="Owner (user or org)"/>
+
+    <EditText android:id="@+id/repo"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="Repository name"/>
+
+    <EditText android:id="@+id/workflow"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="Workflow file or id (e.g. android-release.yml)"/>
+
+    <EditText android:id="@+id/ref"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="Ref (branch or tag)"/>
+
+    <EditText android:id="@+id/inputs"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="Optional inputs JSON"
+      android:inputType="textMultiLine"
+      android:maxLines="3"/>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <Button android:id="@+id/btn_list_workflows" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="List workflows"/>
+      <Button android:id="@+id/btn_runs" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="View runs"/>
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <Button android:id="@+id/btn_trigger" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="Trigger workflow"/>
+      <Button android:id="@+id/btn_help" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="Token scopes"/>
+    </LinearLayout>
+
+    <TextView android:id="@+id/log"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:textIsSelectable="true" android:paddingTop="8dp" android:textSize="12sp"/>
+  </LinearLayout>
+</ScrollView>

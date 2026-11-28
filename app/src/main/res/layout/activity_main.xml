@@ -20,6 +20,8 @@
     android:text="Show artifacts"/>
   <Button android:id="@+id/btn_acp" android:layout_width="match_parent" android:layout_height="wrap_content"
     android:text="Official CLI engine (ACP)"/>
+  <Button android:id="@+id/btn_github" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="GitHub Actions (PAT)"/>
 
   <EditText android:id="@+id/input"
     android:layout_width="match_parent" android:layout_height="wrap_content"

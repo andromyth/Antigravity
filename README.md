@@ -75,6 +75,21 @@ same conversation.
 Runs tasks in a remote Linux sandbox, streams reasoning/tool output over SSE,
 continues conversations, and downloads the resulting environment snapshot.
 
+## GitHub Actions (PAT)
+
+Tap **GitHub Actions (PAT)** on the main screen to authenticate with a GitHub
+personal access token and dispatch `workflow_dispatch` workflows on any repo
+where your account has write access. Enter a token, optionally **Verify** it,
+set **Owner**, **Repo**, **Workflow** (a file such as `android-release.yml` or
+a numeric workflow id), and **Ref** (branch/tag), then tap **Trigger workflow**.
+Optional **inputs JSON** is sent as the dispatch inputs. **List workflows** and
+**View runs** help discover what can be triggered.
+
+A fine-grained PAT needs repository access and `Actions: Read and write`
+(plus `Contents: Read` for the ref). A classic PAT needs `repo` scope, or
+`workflow` if only workflow files are touched. The token is stored only in this
+app's private SharedPreferences and is sent only to `api.github.com`.
+
 ## Features
 
 - Start a task in a fresh remote sandbox and stream events live
@@ -87,6 +102,8 @@ continues conversations, and downloads the resulting environment snapshot.
   (`/v1beta/files/environment-{id}:download?alt=media`) and extract it safely
   (path-traversal guarded).
 - Auth: Google Sign-In (account identity) or a Gemini API key.
+- GitHub Actions: PAT auth, list workflows/runs, dispatch workflows on repos the
+  account can write to.
 
 > **Auth note:** Google Sign-In through `play-services-auth` returns an account
 > identity, not a Gemini API access token. The cloud engine still needs a Gemini
@@ -116,6 +133,8 @@ app/src/main/java/com/antigravity/app/
   acp/AcpClient.kt             JSON-RPC over newline-delimited transport
   acp/AcpEngine.kt             ACP session/prompt/update mapping
   acp/AcpTransport.kt          localhost socket transport
+  github/GithubActivity.kt     GitHub PAT / workflow dispatch UI
+  data/GithubApi.kt            GitHub REST client (verify, workflows, runs, dispatch)
   data/ApiClient.kt            Interactions API + SSE client (org.json, OkHttp)
   data/AuthRepository.kt       SharedPreferences auth (API key / Google account)
   data/ConversationStore.kt    in-memory conversation store
@@ -123,6 +142,7 @@ app/src/main/java/com/antigravity/app/
   util/Markdown.kt             lightweight markdown -> HTML
 app/src/main/res/layout/activity_main.xml
 app/src/main/res/layout/activity_acp.xml
+app/src/main/res/layout/activity_github.xml
 ```
 
 ## Build

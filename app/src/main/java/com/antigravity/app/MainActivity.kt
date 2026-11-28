@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
   private lateinit var btnNew: Button
   private lateinit var btnArtifacts: Button
   private lateinit var btnAcp: Button
+  private lateinit var btnGithub: Button
   private lateinit var input: EditText
   private lateinit var btnSend: Button
   private lateinit var btnStop: Button
@@ -104,6 +105,7 @@ class MainActivity : AppCompatActivity() {
     btnNew = findViewById(R.id.btn_new)
     btnArtifacts = findViewById(R.id.btn_artifacts)
     btnAcp = findViewById(R.id.btn_acp)
+    btnGithub = findViewById(R.id.btn_github)
     input = findViewById(R.id.input)
     btnSend = findViewById(R.id.btn_send)
     btnStop = findViewById(R.id.btn_stop)
@@ -121,6 +123,9 @@ class MainActivity : AppCompatActivity() {
     btnApiKey.setOnClickListener { promptForApiKey() }
     btnAcp.setOnClickListener {
       startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java))
+    }
+    btnGithub.setOnClickListener {
+      startActivity(Intent(this, com.antigravity.app.github.GithubActivity::class.java))
     }
     btnNew.setOnClickListener {
       lifecycleScope.launch {
