@@ -53,11 +53,38 @@
       android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Clear"/>
   </LinearLayout>
 
-  <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
-    <TextView android:id="@+id/messages"
-      android:layout_width="match_parent" android:layout_height="wrap_content"
-      android:textIsSelectable="true" android:textSize="13sp"/>
-  </ScrollView>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <Button android:id="@+id/tab_chat"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Chat"/>
+    <Button android:id="@+id/tab_thinking"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Thinking"/>
+    <Button android:id="@+id/tab_activity"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Activity"/>
+  </LinearLayout>
+
+  <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <ScrollView android:id="@+id/chat_scroll"
+      android:layout_width="match_parent" android:layout_height="match_parent">
+      <TextView android:id="@+id/messages"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textIsSelectable="true" android:textSize="14sp" android:padding="8dp"/>
+    </ScrollView>
+    <ScrollView android:id="@+id/thinking_scroll"
+      android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone">
+      <TextView android:id="@+id/thoughts"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textIsSelectable="true" android:textSize="13sp" android:padding="8dp"/>
+    </ScrollView>
+    <ScrollView android:id="@+id/activity_scroll"
+      android:layout_width="match_parent" android:layout_height="match_parent"
+      android:visibility="gone">
+      <TextView android:id="@+id/activity_messages"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textIsSelectable="true" android:textSize="12sp" android:padding="8dp"/>
+    </ScrollView>
+  </FrameLayout>
 
   <EditText android:id="@+id/input"
     android:layout_width="match_parent" android:layout_height="wrap_content"
