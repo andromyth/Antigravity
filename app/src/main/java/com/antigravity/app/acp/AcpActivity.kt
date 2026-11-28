@@ -192,6 +192,10 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun connect() {
+    val selectedCwd = cwd.text.toString().trim()
+    if (selectedCwd == "/root/project" || selectedCwd.startsWith("/root/project/")) {
+      local.isChecked = true
+    }
     if (local.isChecked && (!Debian.probeOk(this) || !Debian.agyReady(this))) {
       status.text = "Preparing local Debian agent..."
       btnConnect.isEnabled = false
