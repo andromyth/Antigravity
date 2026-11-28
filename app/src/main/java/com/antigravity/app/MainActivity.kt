@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
+import java.io.File
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.lifecycle.lifecycleScope
@@ -61,6 +62,23 @@ class MainActivity : AppCompatActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+
+    // If the previous run crashed, show the recorded stack trace before touching
+    // the normal UI so the report is still visible even if inflation is the culprit.
+    val crashFile = File(filesDir, "last_crash.txt")
+    if (crashFile.exists()) {
+      val trace = runCatching { crashFile.readText() }.getOrDefault("(unreadable crash log)")
+      crashFile.delete()
+      val tv = TextView(this).apply {
+        text = "Last crash:\n\n$trace"
+        textSize = 11f
+        setTextIsSelectable(true)
+        setPadding(32, 32, 32, 32)
+      }
+      setContentView(ScrollView(this).apply { addView(tv) })
+      return
+    }
+
     setContentView(R.layout.activity_main)
     auth = AuthRepository(applicationContext)
     store = ConversationStore()
@@ -79,8 +97,12 @@ class MainActivity : AppCompatActivity() {
     messages.movementMethod = ScrollingMovementMethod()
 
     btnSignIn.setOnClickListener {
-      val intent = auth.signInClient(this).signInIntent
-      signInLauncher.launch(intent)
+      try {
+        val intent = auth.signInClient(this).signInIntent
+        signInLauncher.launch(intent)
+      } catch (e: Exception) {
+        Toast.makeText(this, "Google Sign-In unavailable: ${e.message}", Toast.LENGTH_LONG).show()
+      }
     }
     btnApiKey.setOnClickListener {
       val edit = EditText(this)
