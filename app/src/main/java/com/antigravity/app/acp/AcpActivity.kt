@@ -30,7 +30,9 @@ import kotlin.coroutines.resume
 
 class AcpActivity : AppCompatActivity() {
   private val engine = AcpEngine()
-  private val log = StringBuilder()
+  private val chatLog = StringBuilder()
+  private val thinkingLog = StringBuilder()
+  private val activityLog = StringBuilder()
 
   private lateinit var status: TextView
   private lateinit var host: EditText
@@ -45,6 +47,15 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var btnSetup: Button
   private lateinit var btnClear: Button
   private lateinit var messages: TextView
+  private lateinit var thoughts: TextView
+  private lateinit var activityMessages: TextView
+  private lateinit var chatScroll: ScrollView
+  private lateinit var thinkingScroll: ScrollView
+  private lateinit var activityScroll: ScrollView
+  private lateinit var tabChat: Button
+  private lateinit var tabThinking: Button
+  private lateinit var tabActivity: Button
+  private var activeTab = "chat"
   private lateinit var input: EditText
   private lateinit var btnSend: Button
   private lateinit var btnStop: Button
@@ -79,6 +90,18 @@ class AcpActivity : AppCompatActivity() {
     btnSetup = findViewById(R.id.btn_setup)
     btnClear = findViewById(R.id.btn_clear)
     messages = findViewById(R.id.messages)
+    thoughts = findViewById(R.id.thoughts)
+    activityMessages = findViewById(R.id.activity_messages)
+    chatScroll = findViewById(R.id.chat_scroll)
+    thinkingScroll = findViewById(R.id.thinking_scroll)
+    activityScroll = findViewById(R.id.activity_scroll)
+    tabChat = findViewById(R.id.tab_chat)
+    tabThinking = findViewById(R.id.tab_thinking)
+    tabActivity = findViewById(R.id.tab_activity)
+    tabChat.setOnClickListener { showTab("chat") }
+    tabThinking.setOnClickListener { showTab("thinking") }
+    tabActivity.setOnClickListener { showTab("activity") }
+    showTab("chat")
     input = findViewById(R.id.input)
     btnSend = findViewById(R.id.btn_send)
     btnStop = findViewById(R.id.btn_stop)
@@ -87,7 +110,8 @@ class AcpActivity : AppCompatActivity() {
     port.setText(prefs.getString("port", "8765"))
     apiKey.setText(prefs.getString("api_key", ""))
     cwd.setText(intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/data/data/com.termux/files/home"))
-    local.isChecked = prefs.getBoolean("local_debian", false)
+    local.isChecked = intent.getBooleanExtra("local_debian", prefs.getBoolean("local_debian", false))
+    if (intent.hasExtra("local_debian")) prefs.edit().putBoolean("local_debian", local.isChecked).apply()
     local.setOnCheckedChangeListener { _, checked ->
       prefs.edit().putBoolean("local_debian", checked).apply()
       refreshUi()
@@ -100,12 +124,18 @@ class AcpActivity : AppCompatActivity() {
       connect()
     }
     btnSetup.setOnClickListener { showSetup(null) }
-    btnClear.setOnClickListener { log.setLength(0); messages.text = "" }
+    btnClear.setOnClickListener {
+      chatLog.setLength(0)
+      thinkingLog.setLength(0)
+      activityLog.setLength(0)
+      streamMode = ""
+      flush()
+    }
     btnSend.setOnClickListener {
       val text = input.text.toString().trim()
       if (text.isEmpty() || !connected || working) return@setOnClickListener
       input.text.clear()
-      appendLine("You: $text")
+      appendChatLine("You: $text")
       working = true
       refreshUi()
       lifecycleScope.launch(Dispatchers.IO) {
@@ -331,25 +361,52 @@ class AcpActivity : AppCompatActivity() {
 
   private fun appendStream(kind: String, text: String) {
     if (text.isEmpty()) return
+    val target = if (kind == "thought") thinkingLog else chatLog
     if (streamMode != kind) {
-      if (streamMode.isNotEmpty()) log.append("\n")
-      if (kind == "thought") log.append("[thinking] ")
+      if (streamMode.isNotEmpty()) target.append("\n")
       streamMode = kind
     }
-    log.append(text)
+    target.append(text)
+    flush()
+  }
+
+  private fun appendChatLine(line: String) {
+    if (streamMode.isNotEmpty()) chatLog.append("\n")
+    streamMode = ""
+    chatLog.append(line).append("\n")
     flush()
   }
 
   private fun appendLine(line: String) {
-    if (streamMode.isNotEmpty()) log.append("\n")
+    if (streamMode.isNotEmpty()) activityLog.append("\n")
     streamMode = ""
-    log.append(line).append("\n")
+    activityLog.append(line).append("\n")
+    flush()
+  }
+
+  private fun showTab(tab: String) {
+    activeTab = tab
+    chatScroll.visibility = if (tab == "chat") View.VISIBLE else View.GONE
+    thinkingScroll.visibility = if (tab == "thinking") View.VISIBLE else View.GONE
+    activityScroll.visibility = if (tab == "activity") View.VISIBLE else View.GONE
+    tabChat.isSelected = tab == "chat"
+    tabThinking.isSelected = tab == "thinking"
+    tabActivity.isSelected = tab == "activity"
+    tabChat.alpha = if (tab == "chat") 1f else 0.6f
+    tabThinking.alpha = if (tab == "thinking") 1f else 0.6f
+    tabActivity.alpha = if (tab == "activity") 1f else 0.6f
     flush()
   }
 
   private fun flush() {
-    messages.text = log.toString()
-    (messages.parent as? ScrollView)?.smoothScrollTo(0, messages.bottom)
+    messages.text = chatLog.toString()
+    thoughts.text = thinkingLog.toString()
+    activityMessages.text = activityLog.toString()
+    when (activeTab) {
+      "thinking" -> thinkingScroll.smoothScrollTo(0, thoughts.bottom)
+      "activity" -> activityScroll.smoothScrollTo(0, activityMessages.bottom)
+      else -> chatScroll.smoothScrollTo(0, messages.bottom)
+    }
   }
 
   private fun refreshUi() {
