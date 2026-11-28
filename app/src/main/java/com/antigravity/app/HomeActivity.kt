@@ -171,8 +171,8 @@ class HomeActivity : AppCompatActivity() {
           dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val remote = url.text.toString().trim()
             val parsed = runCatching { Uri.parse(remote) }.getOrNull()
-            if (parsed?.scheme != "https" || parsed.host.isNullOrBlank()) {
-              url.error = "Enter a valid HTTPS Git URL"
+            if (parsed?.scheme != "https" || !parsed.host.equals("github.com", ignoreCase = true) || !parsed.userInfo.isNullOrBlank()) {
+              url.error = "Enter a GitHub HTTPS repository URL"
               return@setOnClickListener
             }
             val folder = safeFolderName(parsed.lastPathSegment.orEmpty().removeSuffix(".git"))
