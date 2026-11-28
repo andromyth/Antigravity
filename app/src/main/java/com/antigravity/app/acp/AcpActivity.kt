@@ -426,11 +426,13 @@ class AcpActivity : AppCompatActivity() {
   private fun showSetup(error: String?) {
     val cmd = "export PATH=\"\$HOME/.local/bin:\$PREFIX/bin:\$PATH\"\n" +
       "export SHELL=\"\$PREFIX/bin/bash\"\n" +
+      "[ -f \"\$PREFIX/lib/libtermux-exec.so\" ] && export LD_PRELOAD=\"\$PREFIX/lib/libtermux-exec.so\"\n" +
       "mkdir -p ~/.gemini/antigravity-cli\n" +
       "[ -f ~/.gemini/antigravity-cli/settings.json ] && cp ~/.gemini/antigravity-cli/settings.json ~/.gemini/antigravity-cli/settings.json.bak\n" +
       "cat > ~/.gemini/antigravity-cli/settings.json <<'EOF'\n" +
       "{\"enableTerminalSandbox\": false, \"agentMode\": \"accept-edits\"}\n" +
       "EOF\n" +
+      "\"\$SHELL\" -lc 'echo shell-ok'\n" +
       "agy acp --login\n" +
       "socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:\"\$HOME/.local/bin/agy acp\""
     val message = buildString {
@@ -439,7 +441,7 @@ class AcpActivity : AppCompatActivity() {
       append("In Termux (stop the old relay with Ctrl+C first):\n")
       append(cmd)
       append("\n\nThen Connect to 127.0.0.1:8765.\n")
-      append("The settings file disables the CLI terminal sandbox; Android/Termux cannot create it, which makes every shell command fail with permission denied. If settings.json already has custom keys, merge these two keys instead of overwriting it.\n")
+      append("The settings file disables the CLI terminal sandbox; Android/Termux cannot create it, which makes shell commands fail with permission denied. The LD_PRELOAD line lets the CLI spawn Termux binaries under Android's exec restrictions. If settings.json already has custom keys, merge these two keys instead of overwriting it. The shell-ok check must print shell-ok before you start socat.\n")
       append("agy acp --login uses your Google account. Alternatively enter a Gemini API key above or set GEMINI_API_KEY in Termux.")
     }
     AlertDialog.Builder(this)
