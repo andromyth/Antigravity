@@ -17,9 +17,11 @@ class DebianActivity : AppCompatActivity() {
   private lateinit var status: TextView
   private lateinit var size: TextView
   private lateinit var log: TextView
+  private lateinit var command: android.widget.EditText
   private lateinit var btnInstall: Button
   private lateinit var btnProbe: Button
   private lateinit var btnTest: Button
+  private lateinit var btnRun: Button
   private lateinit var btnReport: Button
   private lateinit var btnRefresh: Button
   private val logBuffer = StringBuilder()
@@ -32,15 +34,18 @@ class DebianActivity : AppCompatActivity() {
     status = findViewById(R.id.status)
     size = findViewById(R.id.size)
     log = findViewById(R.id.log)
+    command = findViewById(R.id.command)
     btnInstall = findViewById(R.id.btn_install)
     btnProbe = findViewById(R.id.btn_probe)
     btnTest = findViewById(R.id.btn_test)
+    btnRun = findViewById(R.id.btn_run)
     btnReport = findViewById(R.id.btn_report)
     btnRefresh = findViewById(R.id.btn_refresh)
 
     btnInstall.setOnClickListener { install() }
     btnProbe.setOnClickListener { probe() }
     btnTest.setOnClickListener { testShell() }
+    btnRun.setOnClickListener { runCommand() }
     btnReport.setOnClickListener { showReport() }
     btnRefresh.setOnClickListener { refresh() }
 
@@ -58,6 +63,8 @@ class DebianActivity : AppCompatActivity() {
     btnInstall.isEnabled = !b
     btnProbe.isEnabled = !b
     btnTest.isEnabled = !b && Debian.probeOk(this)
+    btnRun.isEnabled = !b && Debian.probeOk(this)
+    command.isEnabled = !b && Debian.probeOk(this)
     btnReport.isEnabled = !b
     btnRefresh.isEnabled = !b
     btnInstall.text = if (b) "Installing…" else "Install Debian 12 (bookworm)"
@@ -114,6 +121,28 @@ class DebianActivity : AppCompatActivity() {
       runOnUiThread {
         appendLog(out.toString())
         appendLog("\nexit=$rc\n")
+        setBusy(false)
+        refresh()
+      }
+    }
+  }
+
+  private fun runCommand() {
+    if (busy) return
+    val cmd = command.text.toString().trim()
+    if (cmd.isEmpty()) {
+      Toast.makeText(this, "Enter a command", Toast.LENGTH_SHORT).show()
+      return
+    }
+    setBusy(true)
+    appendLog("\n$ $cmd\n")
+    lifecycleScope.launch {
+      val out = StringBuilder()
+      val rc = withContext(Dispatchers.IO) { Debian.runGuest(this@DebianActivity, cmd, out, 300) }
+      runOnUiThread {
+        appendLog(out.toString())
+        if (out.isNotEmpty() && !out.endsWith("\n")) appendLog("\n")
+        appendLog("[exit=$rc]\n")
         setBusy(false)
         refresh()
       }

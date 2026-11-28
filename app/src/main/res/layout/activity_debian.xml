@@ -37,6 +37,15 @@
         android:layout_weight="1" android:text="Refresh"/>
     </LinearLayout>
 
+    <EditText android:id="@+id/command"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="Run a command in Debian (e.g. apt update, ls -la, git --version)"
+      android:inputType="text" android:maxLines="3"/>
+
+    <Button android:id="@+id/btn_run"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:text="Run command"/>
+
     <TextView android:id="@+id/log"
       android:layout_width="match_parent" android:layout_height="wrap_content"
       android:textIsSelectable="true" android:paddingTop="12dp" android:textSize="12sp"/>

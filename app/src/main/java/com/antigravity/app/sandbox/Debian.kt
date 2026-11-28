@@ -386,6 +386,8 @@ object Debian {
     a.add("--bind=/dev")
     a.add("--bind=/proc")
     a.add("--bind=/sys")
+    val native = nativeLibDir(c).absolutePath
+    a.add("--bind=$native:$native")
     val workspace = File(c.filesDir, "projects")
     val bind = if (workspace.isDirectory) workspace else c.filesDir
     a.add("--bind=${bind.absolutePath}:${bind.absolutePath}")

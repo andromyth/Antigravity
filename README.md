@@ -110,8 +110,9 @@ OpenCode Android build:
   guest working `apt`, `git`, `curl` and `pip` networking. `GH_TOKEN` is passed
   through from the GitHub PAT screen when present.
 - Install finishes with `apt-get update`, debconf/perl recovery, and
-  `apt-get install git ca-certificates`; the screen reports `proot`/apt status
-  and can run a guest shell test.
+  `apt-get install git ca-certificates`; the screen reports `proot`/apt status,
+  can run a guest shell test, and has a command box for running arbitrary
+  Debian commands locally (`apt update`, `ls`, `git --version`, …).
 
 The rootfs lives at `files/debian/rootfs`; the proot toolkit is extracted by the
 package manager into `nativeLibraryDir` (see `app/src/main/jniLibs/arm64-v8a`).
