@@ -366,18 +366,16 @@ class AcpActivity : AppCompatActivity() {
     JSONObject().put("outcome", JSONObject().put("outcome", "cancelled"))
 
   private fun showSetup(error: String?) {
-    val cmd = "pkg install socat\n" +
-      "curl -fsSL https://antigravity.google/cli/install.sh | bash\n" +
+    val cmd = "export PATH=\"\$HOME/.local/bin:\$PATH\"\n" +
       "agy acp --login\n" +
-      "export GEMINI_API_KEY=YOUR_KEY\n" +
-      "socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:\"\$PREFIX/bin/agy acp\""
+      "socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:\"\$HOME/.local/bin/agy acp\""
     val message = buildString {
       if (!error.isNullOrBlank()) append("Error: $error\n\n")
       append("The official engine runs the real Antigravity CLI (agy) and talks ACP.\n\n")
       append("In Termux:\n")
       append(cmd)
       append("\n\nThen Connect to 127.0.0.1:8765.\n")
-      append("agy acp --login uses your Google account. If you set GEMINI_API_KEY, the key is used instead.")
+      append("agy acp --login uses your Google account. Alternatively enter a Gemini API key above or set GEMINI_API_KEY in Termux.")
     }
     AlertDialog.Builder(this)
       .setTitle("Official CLI engine")

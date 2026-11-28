@@ -22,14 +22,15 @@ In **Termux** on the same device:
 ```bash
 pkg install socat
 curl -fsSL https://antigravity.google/cli/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"
 agy acp --login                 # Google sign-in (once)
-export GEMINI_API_KEY=...       # optional alternative to Google sign-in
-socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:"$PREFIX/bin/agy acp"
+socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:"$HOME/.local/bin/agy acp"
 ```
 
 Then in the app tap **Official CLI engine (ACP)** and **Connect** to
 `127.0.0.1:8765`. The workspace path is resolved on the CLI side (default
-`/data/data/com.termux/files/home`).
+`/data/data/com.termux/files/home`). You can also enter a Gemini API key in the
+app: it is passed to `agy` through ACP `authenticate` (`_meta.apiKey`).
 
 The client implements `initialize`, `authenticate`, `session/new`,
 `session/prompt`, `session/cancel`, `session/set_config_option`, streaming

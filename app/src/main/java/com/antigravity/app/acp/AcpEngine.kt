@@ -110,7 +110,12 @@ class AcpEngine {
     }
 
     if (!config.apiKey.isNullOrBlank() && authMethods.contains("gemini-api-key")) {
-      runCatching { c.request("authenticate", JSONObject().put("methodId", "gemini-api-key")) }
+      runCatching {
+        c.request("authenticate", JSONObject().apply {
+          put("methodId", "gemini-api-key")
+          put("_meta", JSONObject().put("apiKey", config.apiKey))
+        })
+      }
     }
 
     val newSession = c.request("session/new", JSONObject().apply {
