@@ -14,8 +14,19 @@ Unofficial Android client for Google Antigravity with two engines:
 
 The official app/CLI/SDK all run the same agent harness. Editors drive it over
 ACP: `agy acp` speaks newline-delimited JSON-RPC on stdin/stdout. Android apps
-cannot share a process with Termux, so the app connects to a localhost TCP
-relay instead.
+cannot share a process with Termux, so the app can either connect to a localhost
+TCP relay (shown below) or run `agy` inside the app's **Debian sandbox**.
+
+**Local Debian mode (recommended):** tick **Run agent in Debian sandbox** on the
+ACP screen. The app installs the official Linux arm64 `agy` release into the
+Debian rootfs (verified against the signed manifest SHA-512) and drives it over
+stdin/stdout through proot. Shell commands then use Debian's real `/bin/bash`,
+so Termux's `fork/exec ... permission denied` failure does not apply. No socat
+relay is needed. Enter a Gemini API key in the ACP screen, or run
+`agy acp --login` from the Debian **Run command** box for Google sign-in. If the
+engine is missing, tapping **Connect** installs it automatically (one time).
+
+### Termux relay mode
 
 In **Termux** on the same device:
 
@@ -168,6 +179,7 @@ app/src/main/java/com/antigravity/app/
   acp/AcpClient.kt             JSON-RPC over newline-delimited transport
   acp/AcpEngine.kt             ACP session/prompt/update mapping
   acp/AcpTransport.kt          localhost socket transport
+  acp/ProcessTransport.kt      local Debian agy stdin/stdout transport
   github/GithubActivity.kt     GitHub PAT / workflow dispatch UI
   data/GithubApi.kt            GitHub REST client (verify, workflows, runs, dispatch)
   sandbox/DebianActivity.kt    Debian install/probe/test UI

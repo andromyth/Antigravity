@@ -11,6 +11,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 object Debian {
@@ -18,6 +19,8 @@ object Debian {
   private const val REG_AUTH =
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/debian:pull"
   private const val REG = "https://registry-1.docker.io/v2/library/debian/"
+  private const val AGY_MANIFEST =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json"
 
   @Volatile private var installing = false
 
@@ -29,6 +32,8 @@ object Debian {
   fun loaderPath(c: Context): File = File(nativeLibDir(c), "libloader.so")
   fun shmemPath(c: Context): File = File(nativeLibDir(c), "libandroid-shmem.so")
   fun tallocPath(c: Context): File = File(nativeLibDir(c), "libtalloc.so")
+  fun agyPath(c: Context): File = File(rootfsDir(c), "usr/local/bin/agy")
+  fun agyReady(c: Context): Boolean = agyPath(c).isFile && agyPath(c).canExecute()
   fun homeDir(c: Context): File {
     val f = File(c.filesDir, "home")
     if (!f.exists()) f.mkdirs()
@@ -118,6 +123,12 @@ object Debian {
       if (!aptReady(c)) {
         say(progress, "bootstrapping apt + git...")
         if (!aptBootstrap(c, progress)) return false
+      }
+
+      try {
+        installAgy(c, progress)
+      } catch (e: Exception) {
+        say(progress, "agent engine install deferred: $e")
       }
 
       say(progress, "Debian ready — apt and git verified")
@@ -316,6 +327,85 @@ object Debian {
     }
     if (dst.exists()) dst.delete()
     if (!tmp.renameTo(dst)) throw IOException("blob rename failed")
+  }
+
+  fun installAgy(c: Context, progress: (String) -> Unit): Boolean {
+    ensureDirs(c)
+    if (!extracted(c)) {
+      throw IOException("Debian rootfs is not installed. Open Debian sandbox and tap Install first.")
+    }
+    val manifest = httpGet(AGY_MANIFEST, null, null, 20_000)
+    val obj = JSONObject(manifest)
+    val version = obj.optString("version", "")
+    val url = obj.optString("url", "")
+    val sha = obj.optString("sha512", "")
+    if (url.isBlank() || sha.isBlank()) throw IOException("agent manifest is incomplete")
+
+    val dst = agyPath(c)
+    if (dst.isFile && sha512(dst).equals(sha, ignoreCase = true)) {
+      say(progress, "agent engine $version ready")
+      return true
+    }
+
+    val archive = File(c.cacheDir, "agy-release.tar.gz")
+    say(progress, "downloading official agent engine $version...")
+    downloadUrl(url, archive, progress, "agent engine")
+    val actual = sha512(archive)
+    if (!actual.equals(sha, ignoreCase = true)) {
+      archive.delete()
+      throw IOException("agent engine checksum mismatch")
+    }
+
+    val stage = File(c.cacheDir, "agy-stage")
+    if (stage.exists()) stage.deleteRecursively()
+    stage.mkdirs()
+    FileInputStream(archive).use { TarGz.extractAll(it, stage, true, progress) }
+    val binary = File(stage, "antigravity")
+    if (!binary.isFile) throw IOException("agent archive has no antigravity binary")
+    dst.parentFile?.mkdirs()
+    if (dst.exists()) dst.delete()
+    if (!binary.renameTo(dst)) throw IOException("cannot install agent engine")
+    dst.setExecutable(true, false)
+    archive.delete()
+    stage.deleteRecursively()
+    say(progress, "agent engine $version installed")
+    return true
+  }
+
+  private fun downloadUrl(url: String, dst: File, progress: (String) -> Unit, label: String) {
+    val conn = URL(url).openConnection() as HttpURLConnection
+    conn.connectTimeout = 20_000
+    conn.readTimeout = 60_000
+    conn.useCaches = false
+    if (conn.responseCode != 200) throw IOException("$label HTTP ${conn.responseCode}")
+    val total = conn.contentLengthLong
+    val tmp = File(dst.parentFile, dst.name + ".part")
+    conn.inputStream.use { input ->
+      FileOutputStream(tmp).use { out ->
+        val buf = ByteArray(1 shl 16)
+        var done = 0L
+        var n: Int
+        while (input.read(buf).also { n = it } > 0) {
+          out.write(buf, 0, n)
+          done += n
+          if (total > 0 && done % (8 shl 20) < buf.size) {
+            say(progress, "downloading $label... ${done / (1 shl 20)} MB / ${total / (1 shl 20)} MB")
+          }
+        }
+      }
+    }
+    if (dst.exists()) dst.delete()
+    if (!tmp.renameTo(dst)) throw IOException("$label rename failed")
+  }
+
+  private fun sha512(f: File): String {
+    val md = MessageDigest.getInstance("SHA-512")
+    FileInputStream(f).use { input ->
+      val buf = ByteArray(1 shl 20)
+      var n: Int
+      while (input.read(buf).also { n = it } > 0) md.update(buf, 0, n)
+    }
+    return md.digest().joinToString("") { b -> String.format("%02x", b) }
   }
 
   private fun extract(c: Context, blob: File, progress: (String) -> Unit) {

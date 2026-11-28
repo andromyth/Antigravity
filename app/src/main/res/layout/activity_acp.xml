@@ -31,6 +31,10 @@
     android:hint="Workspace path on the CLI machine"
     android:text="/data/data/com.termux/files/home" android:inputType="text"/>
 
+  <CheckBox android:id="@+id/local_debian"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Run agent in Debian sandbox (no Termux relay)"/>
+
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="horizontal">
     <Spinner android:id="@+id/model"

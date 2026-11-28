@@ -9,6 +9,7 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -17,9 +18,11 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.antigravity.app.R
+import com.antigravity.app.sandbox.Debian
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,6 +37,7 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var port: EditText
   private lateinit var apiKey: EditText
   private lateinit var cwd: EditText
+  private lateinit var local: CheckBox
   private lateinit var modelSpinner: Spinner
   private lateinit var modeSpinner: Spinner
   private lateinit var btnConnect: Button
@@ -67,6 +71,7 @@ class AcpActivity : AppCompatActivity() {
     port = findViewById(R.id.port)
     apiKey = findViewById(R.id.apikey)
     cwd = findViewById(R.id.cwd)
+    local = findViewById(R.id.local_debian)
     modelSpinner = findViewById(R.id.model)
     modeSpinner = findViewById(R.id.mode)
     btnConnect = findViewById(R.id.btn_connect)
@@ -82,6 +87,11 @@ class AcpActivity : AppCompatActivity() {
     port.setText(prefs.getString("port", "8765"))
     apiKey.setText(prefs.getString("api_key", ""))
     cwd.setText(intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/data/data/com.termux/files/home"))
+    local.isChecked = prefs.getBoolean("local_debian", false)
+    local.setOnCheckedChangeListener { _, checked ->
+      prefs.edit().putBoolean("local_debian", checked).apply()
+      refreshUi()
+    }
 
     btnConnect.setOnClickListener { if (connected) disconnect() else connect() }
     btnNew.setOnClickListener {
@@ -141,32 +151,58 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun connect() {
+    if (local.isChecked && !Debian.agyReady(this)) {
+      status.text = "Installing agent engine into Debian..."
+      btnConnect.isEnabled = false
+      appendLine("Installing official agent engine into Debian (one time)...")
+      lifecycleScope.launch {
+        val ok = withContext(Dispatchers.IO) {
+          Debian.installAgy(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } }
+        }
+        btnConnect.isEnabled = true
+        if (ok) {
+          doConnect()
+        } else {
+          status.text = "Agent engine install failed"
+          appendLine("[error] could not install agent engine")
+          showSetup("agent engine install failed")
+        }
+      }
+      return
+    }
+    doConnect()
+  }
+
+  private fun doConnect() {
     val hostValue = host.text.toString().trim().ifBlank { "127.0.0.1" }
     val portValue = port.text.toString().trim().toIntOrNull() ?: 8765
-    val cwdValue = cwd.text.toString().trim().ifBlank { "/data/data/com.termux/files/home" }
+    val rawCwd = cwd.text.toString().trim().ifBlank { "/data/data/com.termux/files/home" }
+    val cwdValue = if (local.isChecked && rawCwd.startsWith("/data/data/com.termux")) "/root" else rawCwd
     val keyValue = apiKey.text.toString().trim().ifBlank { null }
 
     prefs.edit()
       .putString("host", hostValue)
       .putString("port", portValue.toString())
       .putString("api_key", keyValue ?: "")
-      .putString("cwd", cwdValue)
+      .putString("cwd", rawCwd)
       .apply()
 
-    status.text = "Connecting to $hostValue:$portValue..."
+    status.text = if (local.isChecked) "Connecting to Debian agent engine..." else "Connecting to $hostValue:$portValue..."
     btnConnect.isEnabled = false
-    appendLine("Connecting to $hostValue:$portValue ($cwdValue)")
+    appendLine(if (local.isChecked) "Connecting to local Debian agent ($cwdValue)" else "Connecting to $hostValue:$portValue ($cwdValue)")
 
     lifecycleScope.launch {
       try {
         val session = engine.connect(
+          this@AcpActivity,
           AcpConfig(
             hostValue,
             portValue,
             keyValue,
             cwdValue,
             selectedValue(modelSpinner, modelChoices),
-            selectedValue(modeSpinner, modeChoices)?.takeUnless { it == "auto" } ?: "accept-edits"
+            selectedValue(modeSpinner, modeChoices)?.takeUnless { it == "auto" } ?: "accept-edits",
+            local.isChecked
           ),
           lifecycleScope,
           { event -> runOnUiThread { render(event) } },
@@ -322,6 +358,8 @@ class AcpActivity : AppCompatActivity() {
     btnSend.isEnabled = connected && !working
     btnStop.isEnabled = working
     input.isEnabled = connected
+    host.isEnabled = !local.isChecked
+    port.isEnabled = !local.isChecked
     modelSpinner.isEnabled = connected
     modeSpinner.isEnabled = connected
     refreshStatus()
@@ -438,11 +476,15 @@ class AcpActivity : AppCompatActivity() {
     val message = buildString {
       if (!error.isNullOrBlank()) append("Error: $error\n\n")
       append("The official engine runs the real Antigravity CLI (agy) and talks ACP.\n\n")
-      append("In Termux (stop the old relay with Ctrl+C first):\n")
-      append(cmd)
-      append("\n\nThen Connect to 127.0.0.1:8765.\n")
-      append("The settings file disables the CLI terminal sandbox; Android/Termux cannot create it, which makes shell commands fail with permission denied. The LD_PRELOAD line lets the CLI spawn Termux binaries under Android's exec restrictions. If settings.json already has custom keys, merge these two keys instead of overwriting it. The shell-ok check must print shell-ok before you start socat.\n")
-      append("agy acp --login uses your Google account. Alternatively enter a Gemini API key above or set GEMINI_API_KEY in Termux.")
+      if (local.isChecked) {
+        append("Local Debian mode needs no Termux relay and uses Debian's /bin/bash, so shell commands work. Either enter a Gemini API key above, or open Debian sandbox and run `agy acp --login` in the command box to use Google sign-in.\n")
+      } else {
+        append("In Termux (stop the old relay with Ctrl+C first):\n")
+        append(cmd)
+        append("\n\nThen Connect to 127.0.0.1:8765.\n")
+        append("The settings file disables the CLI terminal sandbox; Android/Termux cannot create it, which makes shell commands fail with permission denied. The LD_PRELOAD line lets the CLI spawn Termux binaries under Android's exec restrictions. If settings.json already has custom keys, merge these two keys instead of overwriting it. The shell-ok check must print shell-ok before you start socat.\n")
+        append("agy acp --login uses your Google account. Alternatively enter a Gemini API key above or set GEMINI_API_KEY in Termux.")
+      }
     }
     AlertDialog.Builder(this)
       .setTitle("Official CLI engine")

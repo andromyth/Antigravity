@@ -1,5 +1,6 @@
 package com.antigravity.app.acp
 
+import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,7 +32,8 @@ data class AcpConfig(
   val apiKey: String?,
   val cwd: String,
   val model: String?,
-  val mode: String?
+  val mode: String?,
+  val localDebian: Boolean = false
 )
 
 sealed class AcpEvent {
@@ -67,6 +69,7 @@ class AcpEngine {
   val endpoint: String get() = client?.endpoint ?: "not connected"
 
   suspend fun connect(
+    context: Context,
     config: AcpConfig,
     scope: CoroutineScope,
     onEvent: (AcpEvent) -> Unit,
@@ -76,7 +79,12 @@ class AcpEngine {
     this@AcpEngine.onEvent = onEvent
     this@AcpEngine.onPermission = onPermission
 
-    val c = AcpClient(SocketTransport(config.host, config.port))
+    val transport: AcpTransport = if (config.localDebian) {
+      ProcessTransport(context)
+    } else {
+      SocketTransport(config.host, config.port)
+    }
+    val c = AcpClient(transport)
     client = c
     c.onNotification = { method, params -> handleNotification(method, params) }
     c.onRequest = { _, method, params ->
