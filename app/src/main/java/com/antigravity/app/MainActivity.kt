@@ -13,10 +13,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
+import android.view.View
 import java.io.File
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.lifecycle.lifecycleScope
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.common.api.ApiException
 import com.antigravity.app.data.ArtifactManager
 import com.antigravity.app.data.AuthRepository
 import com.antigravity.app.data.ConversationStore
@@ -51,12 +54,20 @@ class MainActivity : AppCompatActivity() {
   private var working = false
   private val log = StringBuilder()
 
-  private val signInLauncher = registerForActivityResult(StartActivityForResult()) { data ->
-    val account = auth.parseSignIn(data?.data)
-    if (account != null) {
+  private val signInLauncher = registerForActivityResult(StartActivityForResult()) { result ->
+    try {
+      val account = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+        .getResult(ApiException::class.java)
       auth.setGoogleSignedIn(account.email)
       refreshUi()
       Toast.makeText(this, "Signed in as ${account.email}", Toast.LENGTH_SHORT).show()
+      if (auth.getApiKey() == null) {
+        promptForApiKey("Signed in as ${account.email}.\n\nAntigravity still needs a Gemini API key to run tasks.")
+      }
+    } catch (e: ApiException) {
+      Toast.makeText(this, "Google sign-in failed (${e.statusCode}): ${e.message}", Toast.LENGTH_LONG).show()
+    } catch (e: Exception) {
+      Toast.makeText(this, "Google sign-in failed: ${e.message}", Toast.LENGTH_LONG).show()
     }
   }
 
@@ -104,18 +115,7 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Google Sign-In unavailable: ${e.message}", Toast.LENGTH_LONG).show()
       }
     }
-    btnApiKey.setOnClickListener {
-      val edit = EditText(this)
-      edit.hint = "Gemini API key"
-      edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
-      AlertDialog.Builder(this).setTitle("Enter API key").setView(edit)
-        .setPositiveButton("Save") { _, _ ->
-          auth.setApiKey(edit.text.toString())
-          api = InteractionsApi(defaultClient(), auth.currentAuth())
-          refreshUi()
-          Toast.makeText(this, "API key saved", Toast.LENGTH_SHORT).show()
-        }.setNegativeButton("Cancel", null).show()
-    }
+    btnApiKey.setOnClickListener { promptForApiKey() }
     btnNew.setOnClickListener {
       lifecycleScope.launch {
         conversationId = store.create("New conversation")
@@ -156,17 +156,53 @@ class MainActivity : AppCompatActivity() {
   }
 
   private fun refreshUi() {
-    val authenticated = auth.currentAuth() !== com.antigravity.app.data.AuthMode.None
-    status.text = "Auth: ${if (authenticated) "ready" else "not configured"}  Env: ${environmentId ?: "none"}"
-    val showChat = authenticated
-    listOf(btnNew, btnArtifacts, input, btnSend, btnStop, messages).forEach { it.visibility = if (showChat) android.view.View.VISIBLE else android.view.View.GONE }
-    listOf(btnSignIn, btnApiKey).forEach { it.visibility = if (authenticated) android.view.View.GONE else android.view.View.VISIBLE }
-    btnSend.isEnabled = authenticated && !working
+    val email = auth.googleEmail()
+    val hasKey = auth.getApiKey() != null
+    status.text = when {
+      email != null && hasKey -> "Signed in as $email  Env: ${environmentId ?: "none"}"
+      hasKey -> "API key configured  Env: ${environmentId ?: "none"}"
+      email != null -> "Signed in as $email — add a Gemini API key"
+      else -> "Not signed in"
+    }
+    val showChat = hasKey
+    listOf(btnNew, btnArtifacts, input, btnSend, btnStop, messages).forEach {
+      it.visibility = if (showChat) View.VISIBLE else View.GONE
+    }
+    btnSignIn.visibility = if (email == null) View.VISIBLE else View.GONE
+    btnApiKey.visibility = if (!hasKey) View.VISIBLE else View.GONE
+    btnSend.isEnabled = hasKey && !working
     btnStop.isEnabled = working
-    btnArtifacts.isEnabled = authenticated && environmentId != null
+    btnArtifacts.isEnabled = hasKey && environmentId != null
+  }
+
+  private fun promptForApiKey(message: String? = null) {
+    val edit = EditText(this)
+    edit.hint = "Gemini API key"
+    edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+    val builder = AlertDialog.Builder(this)
+      .setTitle("Enter API key")
+      .setView(edit)
+      .setPositiveButton("Save") { _, _ ->
+        val key = edit.text.toString().trim()
+        if (key.isEmpty()) {
+          Toast.makeText(this, "Key not saved", Toast.LENGTH_SHORT).show()
+          return@setPositiveButton
+        }
+        auth.setApiKey(key)
+        api = InteractionsApi(defaultClient(), auth.currentAuth())
+        refreshUi()
+        Toast.makeText(this, "API key saved", Toast.LENGTH_SHORT).show()
+      }
+      .setNegativeButton("Cancel", null)
+    if (message != null) builder.setMessage(message)
+    builder.show()
   }
 
   private fun send(text: String) {
+    if (auth.getApiKey() == null) {
+      promptForApiKey("Add a Gemini API key to run tasks.")
+      return
+    }
     working = true; refreshUi()
     appendLog("You: $text\n\n")
     lifecycleScope.launch {
