@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.antigravity.app.data.Project
 import com.antigravity.app.data.ProjectsStore
 import com.antigravity.app.sandbox.Debian
@@ -146,7 +147,7 @@ class HomeActivity : AppCompatActivity() {
             }
             val project = ProjectsStore.add(this, folder, dir.absolutePath)
             dialog.dismiss()
-            Toast.makeText(this, "Created \${project.name}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Created ${project.name}", Toast.LENGTH_SHORT).show()
             buildDeck()
           }
         }
@@ -158,7 +159,7 @@ class HomeActivity : AppCompatActivity() {
     val url = EditText(this).apply {
       hint = "https://github.com/owner/repository.git"
       setSingleLine(true)
-      inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+      inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
     }
     AlertDialog.Builder(this)
       .setTitle("Clone repository")
@@ -221,12 +222,12 @@ class HomeActivity : AppCompatActivity() {
               runOnUiThread { if (!isFinishing) progress.setMessage(message) }
             }
             if (!ready || !Debian.aptReady(this@HomeActivity)) {
-              return@withContext false to "Debian Git environment is not ready. \${Debian.status(this@HomeActivity)}"
+              return@withContext false to "Debian Git environment is not ready. ${Debian.status(this@HomeActivity)}"
             }
           }
           val command = "set -e; if [ -n \\"\$GH_TOKEN\\" ]; then " +
             "git -c http.extraheader=\\"AUTHORIZATION: basic \\$(printf 'x-access-token:%s' \\"\$GH_TOKEN\\" | base64 -w0)\\" " +
-            "clone -- \${shellQuote(remote)} \${shellQuote(target.absolutePath)}; " +
+            "clone -- ${shellQuote(remote)} ${shellQuote(target.absolutePath)}; " +
             "else git clone -- \${shellQuote(remote)} \${shellQuote(target.absolutePath)}; fi"
           val output = StringBuilder()
           val code = Debian.runGuest(this@HomeActivity, command, output, 900)
