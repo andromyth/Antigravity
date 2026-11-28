@@ -76,6 +76,7 @@ object Debian {
     try {
       dir(c).mkdirs()
       File(dir(c), "tmp").mkdirs()
+      File(c.filesDir, "projects").mkdirs()
       homeDir(c)
       if (extracted(c)) File(rootfsDir(c), "tmp").mkdirs()
     } catch (_: Exception) {}
@@ -489,7 +490,8 @@ object Debian {
     a.add("--bind=/sys")
     val workspace = File(c.filesDir, "projects")
     val bind = if (workspace.isDirectory) workspace else c.filesDir
-    a.add("--bind=${bind.absolutePath}:${bind.absolutePath}")
+    File(rootfsDir(c), "root/project").mkdirs()
+    a.add("--bind=${bind.absolutePath}:/root/project")
     val dl = File("/storage/emulated/0/Download")
     if (dl.isDirectory) a.add("--bind=${dl.absolutePath}:${dl.absolutePath}")
     a.add("--bind=$home:$home")
