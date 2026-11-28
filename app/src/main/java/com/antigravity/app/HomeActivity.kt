@@ -171,7 +171,7 @@ class HomeActivity : AppCompatActivity() {
           dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val remote = url.text.toString().trim()
             val parsed = runCatching { Uri.parse(remote) }.getOrNull()
-            if (parsed?.scheme != "https" || !parsed.host.equals("github.com", ignoreCase = true) || !parsed.userInfo.isNullOrBlank()) {
+            if (parsed == null || parsed.scheme != "https" || parsed.host?.equals("github.com", ignoreCase = true) != true || !parsed.userInfo.isNullOrBlank()) {
               url.error = "Enter a GitHub HTTPS repository URL"
               return@setOnClickListener
             }
