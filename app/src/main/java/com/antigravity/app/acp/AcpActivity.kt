@@ -81,7 +81,7 @@ class AcpActivity : AppCompatActivity() {
     host.setText(prefs.getString("host", "127.0.0.1"))
     port.setText(prefs.getString("port", "8765"))
     apiKey.setText(prefs.getString("api_key", ""))
-    cwd.setText(prefs.getString("cwd", "/data/data/com.termux/files/home"))
+    cwd.setText(intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/data/data/com.termux/files/home"))
 
     btnConnect.setOnClickListener { if (connected) disconnect() else connect() }
     btnNew.setOnClickListener {

@@ -120,6 +120,9 @@ for diagnostics.
 - Start a task in a fresh remote sandbox and stream events live
   (`interaction.created`, `interaction.status_update`, `step.start`,
   `step.delta`, `step.stop`, `interaction.completed`).
+- Project deck home screen: named Termux workspaces, each opening the ACP chat
+  with its own `cwd`, plus cards for the cloud engine, GitHub Actions and the
+  Debian sandbox.
 - Multi-turn: pass `previous_interaction_id` to keep working in the same
   environment.
 - Cancel a running interaction.
@@ -155,7 +158,9 @@ is signed with the upload key above.
 
 ```
 app/src/main/java/com/antigravity/app/
+  HomeActivity.kt              project deck / launcher
   MainActivity.kt              cloud engine UI
+  data/ProjectsStore.kt        named workspace paths for the ACP chat
   acp/AcpActivity.kt           official CLI (ACP) UI
   acp/AcpClient.kt             JSON-RPC over newline-delimited transport
   acp/AcpEngine.kt             ACP session/prompt/update mapping
@@ -172,6 +177,7 @@ app/src/main/java/com/antigravity/app/
   data/ArtifactManager.kt      tar download + extraction (commons-compress)
   util/Markdown.kt             lightweight markdown -> HTML
 app/src/main/res/layout/activity_main.xml
+app/src/main/res/layout/activity_home.xml
 app/src/main/res/layout/activity_acp.xml
 app/src/main/res/layout/activity_github.xml
 app/src/main/res/layout/activity_debian.xml
