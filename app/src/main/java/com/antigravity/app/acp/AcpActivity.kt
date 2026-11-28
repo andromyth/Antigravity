@@ -160,7 +160,14 @@ class AcpActivity : AppCompatActivity() {
     lifecycleScope.launch {
       try {
         val session = engine.connect(
-          AcpConfig(hostValue, portValue, keyValue, cwdValue, selectedValue(modelSpinner, modelChoices), selectedValue(modeSpinner, modeChoices)),
+          AcpConfig(
+            hostValue,
+            portValue,
+            keyValue,
+            cwdValue,
+            selectedValue(modelSpinner, modelChoices),
+            selectedValue(modeSpinner, modeChoices)?.takeUnless { it == "auto" } ?: "accept-edits"
+          ),
           lifecycleScope,
           { event -> runOnUiThread { render(event) } },
           { params -> askPermission(params) }
@@ -269,7 +276,7 @@ class AcpActivity : AppCompatActivity() {
 
   private fun populateSpinners(session: AcpSession) {
     modelChoices = session.models
-    modeChoices = session.modes
+    modeChoices = session.modes.filterNot { it.value == "auto" }
     suppressSpinner = true
     setSpinner(modelSpinner, modelChoices, session.currentModel)
     setSpinner(modeSpinner, modeChoices, session.currentMode)
@@ -417,15 +424,22 @@ class AcpActivity : AppCompatActivity() {
     JSONObject().put("outcome", JSONObject().put("outcome", "cancelled"))
 
   private fun showSetup(error: String?) {
-    val cmd = "export PATH=\"\$HOME/.local/bin:\$PATH\"\n" +
+    val cmd = "export PATH=\"\$HOME/.local/bin:\$PREFIX/bin:\$PATH\"\n" +
+      "export SHELL=\"\$PREFIX/bin/bash\"\n" +
+      "mkdir -p ~/.gemini/antigravity-cli\n" +
+      "[ -f ~/.gemini/antigravity-cli/settings.json ] && cp ~/.gemini/antigravity-cli/settings.json ~/.gemini/antigravity-cli/settings.json.bak\n" +
+      "cat > ~/.gemini/antigravity-cli/settings.json <<'EOF'\n" +
+      "{\"enableTerminalSandbox\": false, \"agentMode\": \"accept-edits\"}\n" +
+      "EOF\n" +
       "agy acp --login\n" +
       "socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:\"\$HOME/.local/bin/agy acp\""
     val message = buildString {
       if (!error.isNullOrBlank()) append("Error: $error\n\n")
       append("The official engine runs the real Antigravity CLI (agy) and talks ACP.\n\n")
-      append("In Termux:\n")
+      append("In Termux (stop the old relay with Ctrl+C first):\n")
       append(cmd)
       append("\n\nThen Connect to 127.0.0.1:8765.\n")
+      append("The settings file disables the CLI terminal sandbox; Android/Termux cannot create it, which makes every shell command fail with permission denied. If settings.json already has custom keys, merge these two keys instead of overwriting it.\n")
       append("agy acp --login uses your Google account. Alternatively enter a Gemini API key above or set GEMINI_API_KEY in Termux.")
     }
     AlertDialog.Builder(this)

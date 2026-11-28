@@ -22,10 +22,23 @@ In **Termux** on the same device:
 ```bash
 pkg install socat
 curl -fsSL https://antigravity.google/cli/install.sh | bash
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PREFIX/bin:$PATH"
+export SHELL="$PREFIX/bin/bash"
+mkdir -p ~/.gemini/antigravity-cli
+[ -f ~/.gemini/antigravity-cli/settings.json ] && cp ~/.gemini/antigravity-cli/settings.json ~/.gemini/antigravity-cli/settings.json.bak
+cat > ~/.gemini/antigravity-cli/settings.json <<'EOF'
+{"enableTerminalSandbox": false, "agentMode": "accept-edits"}
+EOF
 agy acp --login                 # Google sign-in (once)
 socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:"$HOME/.local/bin/agy acp"
 ```
+
+The `settings.json` line is required on Android: the CLI terminal sandbox needs
+OS user namespaces that Termux does not provide, so every `run_command` fails
+with `permission denied` (typically for
+`/data/data/com.termux/files/usr/bin/bash`). Keep `enableTerminalSandbox`
+`false`; do not pass `--sandbox`, and avoid `auto` mode. If the settings file
+already has custom keys, merge these two keys instead of overwriting it.
 
 Then in the app tap **Official CLI engine (ACP)** and **Connect** to
 `127.0.0.1:8765`. The workspace path is resolved on the CLI side (default
