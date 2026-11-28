@@ -22,6 +22,21 @@ downloads the resulting environment snapshot.
 > identity, not a Gemini API access token. Until an OAuth token exchange is
 > added, a Gemini API key is required to call the API.
 
+### Enabling Google Sign-In
+
+Status code **10 (`DEVELOPER_ERROR`)** means Google has no Android OAuth client
+matching this package and signing certificate. Create one:
+
+1. Google Cloud Console → **APIs & Services → Credentials**.
+2. Configure the OAuth consent screen if prompted.
+3. **Create credentials → OAuth client ID → Android**.
+4. Package name: `com.antigravity.app`
+5. SHA-1 (upload/release key): `48:D4:0D:87:FA:D3:0A:AB:EC:5B:D0:D3:5A:C5:91:3F:7F:0B:4A:FE`
+
+If the app is distributed through Play App Signing, also add the **App signing
+key certificate** SHA-1 from Play Console → App integrity; the installed build
+is signed with the upload key above.
+
 ## Project layout
 
 ```

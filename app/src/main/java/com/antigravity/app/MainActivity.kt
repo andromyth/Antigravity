@@ -65,7 +65,8 @@ class MainActivity : AppCompatActivity() {
         promptForApiKey("Signed in as ${account.email}.\n\nAntigravity still needs a Gemini API key to run tasks.")
       }
     } catch (e: ApiException) {
-      Toast.makeText(this, "Google sign-in failed (${e.statusCode}): ${e.message}", Toast.LENGTH_LONG).show()
+      if (e.statusCode == 10) showGoogleSetupDialog()
+      else Toast.makeText(this, "Google sign-in failed (${e.statusCode}): ${e.message}", Toast.LENGTH_LONG).show()
     } catch (e: Exception) {
       Toast.makeText(this, "Google sign-in failed: ${e.message}", Toast.LENGTH_LONG).show()
     }
@@ -173,6 +174,28 @@ class MainActivity : AppCompatActivity() {
     btnSend.isEnabled = hasKey && !working
     btnStop.isEnabled = working
     btnArtifacts.isEnabled = hasKey && environmentId != null
+  }
+
+  private fun showGoogleSetupDialog() {
+    val sha1 = "48:D4:0D:87:FA:D3:0A:AB:EC:5B:D0:D3:5A:C5:91:3F:7F:0B:4A:FE"
+    val msg = "Google Sign-In returned DEVELOPER_ERROR (10).\n\n" +
+      "Register this app as an Android OAuth client:\n\n" +
+      "Google Cloud Console \u2192 APIs & Services \u2192 Credentials\n" +
+      "\u2192 Create OAuth client ID \u2192 Android\n\n" +
+      "Package name:\ncom.antigravity.app\n\n" +
+      "SHA-1:\n$sha1\n\n" +
+      "Until that client exists, use a Gemini API key."
+    AlertDialog.Builder(this)
+      .setTitle("Google Sign-In not configured")
+      .setMessage(msg)
+      .setPositiveButton("Use API key") { _, _ -> promptForApiKey() }
+      .setNeutralButton("Copy SHA-1") { _, _ ->
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("SHA-1", sha1))
+        Toast.makeText(this, "SHA-1 copied", Toast.LENGTH_SHORT).show()
+      }
+      .setNegativeButton("Close", null)
+      .show()
   }
 
   private fun promptForApiKey(message: String? = null) {
