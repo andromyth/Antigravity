@@ -190,21 +190,22 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun connect() {
-    if (local.isChecked && !Debian.agyReady(this)) {
-      status.text = "Installing agent engine into Debian..."
+    if (local.isChecked && (!Debian.probeOk(this) || !Debian.agyReady(this))) {
+      status.text = "Preparing local Debian agent..."
       btnConnect.isEnabled = false
-      appendLine("Installing official agent engine into Debian (one time)...")
+      appendLine("Preparing Debian 12, Git, and the official agent engine...")
       lifecycleScope.launch {
         val ok = withContext(Dispatchers.IO) {
-          Debian.installAgy(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } }
+          Debian.install(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } } &&
+            Debian.probeOk(this@AcpActivity) && Debian.agyReady(this@AcpActivity)
         }
         btnConnect.isEnabled = true
         if (ok) {
           doConnect()
         } else {
-          status.text = "Agent engine install failed"
-          appendLine("[error] could not install agent engine")
-          showSetup("agent engine install failed")
+          status.text = "Local agent setup failed"
+          appendLine("[error] Debian or the official agent engine is not ready")
+          showSetup("local Debian agent setup failed")
         }
       }
       return
