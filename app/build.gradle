@@ -1,11 +1,5 @@
 apply plugin: 'com.android.application'
 
-def keystoreProps = new Properties()
-def keystoreFile = rootProject.file('keystore.properties')
-if (keystoreFile.exists()) {
-  keystoreFile.withInputStream { keystoreProps.load(it) }
-}
-
 def signingStoreFile = System.getenv('ANDROID_KEYSTORE_PATH')
 def signingStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
 def signingKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
@@ -35,9 +29,6 @@ android {
   }
   buildTypes {
     release {
-      if (!releaseSigningConfigured) {
-        throw new GradleException("Release signing is not configured. Set ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.")
-      }
       minifyEnabled false
       signingConfig signingConfigs.release
       proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
