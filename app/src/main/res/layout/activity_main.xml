@@ -22,6 +22,8 @@
     android:text="Official CLI engine (ACP)"/>
   <Button android:id="@+id/btn_github" android:layout_width="match_parent" android:layout_height="wrap_content"
     android:text="GitHub Actions (PAT)"/>
+  <Button android:id="@+id/btn_debian" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Debian sandbox (proot)"/>
 
   <EditText android:id="@+id/input"
     android:layout_width="match_parent" android:layout_height="wrap_content"

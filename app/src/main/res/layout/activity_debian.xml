@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:fillViewport="true">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView android:id="@+id/status"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:text="Debian sandbox" android:textStyle="bold" android:paddingBottom="4dp"/>
+
+    <TextView android:id="@+id/size"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:text="" android:paddingBottom="12dp"/>
+
+    <Button android:id="@+id/btn_install"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:text="Install Debian 12 (bookworm)"/>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <Button android:id="@+id/btn_probe" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="Probe proot"/>
+      <Button android:id="@+id/btn_test" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="Run test"/>
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <Button android:id="@+id/btn_report" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="Show report"/>
+      <Button android:id="@+id/btn_refresh" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:text="Refresh"/>
+    </LinearLayout>
+
+    <TextView android:id="@+id/log"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:textIsSelectable="true" android:paddingTop="12dp" android:textSize="12sp"/>
+  </LinearLayout>
+</ScrollView>

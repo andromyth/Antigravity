@@ -28,5 +28,10 @@
       android:exported="false"
       android:label="GitHub Actions"
       android:windowSoftInputMode="adjustResize"/>
+    <activity
+      android:name=".sandbox.DebianActivity"
+      android:exported="false"
+      android:label="Debian sandbox"
+      android:windowSoftInputMode="adjustResize"/>
   </application>
 </manifest>

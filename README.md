@@ -90,6 +90,31 @@ A fine-grained PAT needs repository access and `Actions: Read and write`
 `workflow` if only workflow files are touched. The token is stored only in this
 app's private SharedPreferences and is sent only to `api.github.com`.
 
+## Debian sandbox (proot)
+
+Tap **Debian sandbox (proot)** to install a real Debian 12 (bookworm) arm64
+userland inside the app, using the same proot-distro pattern as the secure
+OpenCode Android build:
+
+- Bundled proot + loader + `libtalloc` + `libandroid-shmem` assets are unpacked
+  into app-private storage and checked with a host preflight (`proot … echo
+  probe-ok`).
+- The official `debian:bookworm` arm64 rootfs layer is resolved from the Docker
+  registry and extracted with a pure-Java tar.gz extractor (symlink policy
+  included). Expect ~48 MB download and ~150 MB extracted.
+- `apt` sources, a DNS decoy, git safe-directory settings and the guest
+  `PATH`/`HOME`/TMPDIR are configured automatically.
+- A local in-app HTTP/HTTPS proxy (OS-resolver DNS + CONNECT tunnel) gives the
+  guest working `apt`, `git`, `curl` and `pip` networking. `GH_TOKEN` is passed
+  through from the GitHub PAT screen when present.
+- Install finishes with `apt-get update`, debconf/perl recovery, and
+  `apt-get install git ca-certificates`; the screen reports `proot`/apt status
+  and can run a guest shell test.
+
+The rootfs lives at `files/debian/rootfs`; the proot toolkit lives at
+`files/debian/bin` and `files/debian/lib`. Preflight and probe reports are kept
+for diagnostics.
+
 ## Features
 
 - Start a task in a fresh remote sandbox and stream events live
@@ -104,6 +129,8 @@ app's private SharedPreferences and is sent only to `api.github.com`.
 - Auth: Google Sign-In (account identity) or a Gemini API key.
 - GitHub Actions: PAT auth, list workflows/runs, dispatch workflows on repos the
   account can write to.
+- Debian sandbox: proot-installed Debian 12 with apt/git and a local network
+  bridge.
 
 > **Auth note:** Google Sign-In through `play-services-auth` returns an account
 > identity, not a Gemini API access token. The cloud engine still needs a Gemini
@@ -135,6 +162,10 @@ app/src/main/java/com/antigravity/app/
   acp/AcpTransport.kt          localhost socket transport
   github/GithubActivity.kt     GitHub PAT / workflow dispatch UI
   data/GithubApi.kt            GitHub REST client (verify, workflows, runs, dispatch)
+  sandbox/DebianActivity.kt    Debian install/probe/test UI
+  sandbox/Debian.kt            proot install, rootfs download, apt bootstrap
+  sandbox/TarGz.kt             pure-Java tar.gz extractor
+  sandbox/ProxyServer.kt       local HTTP/HTTPS proxy for guest networking
   data/ApiClient.kt            Interactions API + SSE client (org.json, OkHttp)
   data/AuthRepository.kt       SharedPreferences auth (API key / Google account)
   data/ConversationStore.kt    in-memory conversation store
@@ -143,6 +174,7 @@ app/src/main/java/com/antigravity/app/
 app/src/main/res/layout/activity_main.xml
 app/src/main/res/layout/activity_acp.xml
 app/src/main/res/layout/activity_github.xml
+app/src/main/res/layout/activity_debian.xml
 ```
 
 ## Build

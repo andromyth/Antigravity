@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
   private lateinit var btnArtifacts: Button
   private lateinit var btnAcp: Button
   private lateinit var btnGithub: Button
+  private lateinit var btnDebian: Button
   private lateinit var input: EditText
   private lateinit var btnSend: Button
   private lateinit var btnStop: Button
@@ -106,6 +107,7 @@ class MainActivity : AppCompatActivity() {
     btnArtifacts = findViewById(R.id.btn_artifacts)
     btnAcp = findViewById(R.id.btn_acp)
     btnGithub = findViewById(R.id.btn_github)
+    btnDebian = findViewById(R.id.btn_debian)
     input = findViewById(R.id.input)
     btnSend = findViewById(R.id.btn_send)
     btnStop = findViewById(R.id.btn_stop)
@@ -126,6 +128,9 @@ class MainActivity : AppCompatActivity() {
     }
     btnGithub.setOnClickListener {
       startActivity(Intent(this, com.antigravity.app.github.GithubActivity::class.java))
+    }
+    btnDebian.setOnClickListener {
+      startActivity(Intent(this, com.antigravity.app.sandbox.DebianActivity::class.java))
     }
     btnNew.setOnClickListener {
       lifecycleScope.launch {

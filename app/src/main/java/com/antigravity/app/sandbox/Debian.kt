@@ -1,0 +1,590 @@
+package com.antigravity.app.sandbox
+
+import android.content.Context
+import android.system.Os
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.TimeUnit
+
+object Debian {
+  const val TAG_VER = "bookworm"
+  private const val REG_AUTH =
+    "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/debian:pull"
+  private const val REG = "https://registry-1.docker.io/v2/library/debian/"
+
+  @Volatile private var installing = false
+
+  fun dir(c: Context): File = File(c.filesDir, "debian")
+  fun rootfsDir(c: Context): File = File(dir(c), "rootfs")
+  fun binDir(c: Context): File = File(dir(c), "bin")
+  fun libDir(c: Context): File = File(dir(c), "lib")
+  fun homeDir(c: Context): File {
+    val f = File(c.filesDir, "home")
+    if (!f.exists()) f.mkdirs()
+    return f
+  }
+
+  fun extracted(c: Context): Boolean =
+    File(dir(c), ".extracted").exists() && File(rootfsDir(c), "bin/bash").exists()
+
+  fun probeOk(c: Context): Boolean = File(dir(c), ".probe").exists()
+
+  fun aptReady(c: Context): Boolean {
+    val root = rootfsDir(c)
+    return File(dir(c), ".apt-ready").isFile &&
+      File(root, "usr/bin/git").isFile &&
+      File(root, "usr/bin/perl").isFile &&
+      File(root, "usr/share/debconf/frontend").isFile &&
+      File(root, "usr/sbin/dpkg-preconfigure").isFile &&
+      File(root, "etc/ssl/certs/ca-certificates.crt").isFile
+  }
+
+  fun active(c: Context): Boolean =
+    extracted(c) && probeOk(c) && prefs(c).getBoolean("debian_shell", true)
+
+  fun status(c: Context): String {
+    if (!extracted(c)) return "not installed"
+    if (!probeOk(c)) {
+      val rep = File(dir(c), "probe-report.txt").exists()
+      return "installed · proot probe failed — Debian shell inactive" + if (rep) " · report saved" else ""
+    }
+    if (!aptReady(c)) return "Debian installed · apt/git bootstrap incomplete"
+    return if (prefs(c).getBoolean("debian_shell", true)) "active · Debian 12 + apt + git" else "installed · switched off"
+  }
+
+  fun sizeOf(c: Context): Long = sizeOf(dir(c))
+
+  private fun prefs(c: Context) = c.getSharedPreferences("antigravity_settings", Context.MODE_PRIVATE)
+
+  fun ensureDirs(c: Context) {
+    try {
+      dir(c).mkdirs()
+      File(dir(c), "tmp").mkdirs()
+      homeDir(c)
+      if (extracted(c)) File(rootfsDir(c), "tmp").mkdirs()
+    } catch (_: Exception) {}
+  }
+
+  fun install(c: Context, progress: (String) -> Unit): Boolean {
+    ensureDirs(c)
+    synchronized(this) {
+      if (installing) return false
+      installing = true
+    }
+    try {
+      say(progress, "repairing proot toolkit...")
+      unpackBinaries(c)
+
+      if (!preflightProot(c, progress)) {
+        say(progress, "proot host preflight failed — Debian download skipped")
+        return false
+      }
+
+      if (!extracted(c)) {
+        val blob = File(c.cacheDir, "debian-rootfs.tar.gz")
+        if (!blob.exists() || blob.length() < 30_000_000) {
+          say(progress, "resolving debian:bookworm arm64 image...")
+          val digest = resolveLayer()
+          say(progress, "downloading Debian 12 rootfs (~48 MB)...")
+          downloadBlob(digest, blob, progress)
+        }
+        say(progress, "extracting Debian rootfs (~150 MB, one-time)...")
+        extract(c, blob, progress)
+        blob.delete()
+        say(progress, "configuring apt + DNS bridge...")
+        configure(c)
+        writeMarker(File(dir(c), ".extracted"), "ok\n")
+      } else {
+        ensureDirs(c)
+      }
+
+      say(progress, "probing proot on this device...")
+      if (!probe(c, progress)) {
+        say(progress, "proot probe failed — Debian shell inactive")
+        return false
+      }
+
+      if (!aptReady(c)) {
+        say(progress, "bootstrapping apt + git...")
+        if (!aptBootstrap(c, progress)) return false
+      }
+
+      say(progress, "Debian ready — apt and git verified")
+      return true
+    } catch (e: Exception) {
+      say(progress, "Debian install failed: $e")
+      return false
+    } finally {
+      installing = false
+    }
+  }
+
+  private fun say(progress: (String) -> Unit, s: String) {
+    android.util.Log.i("antigravity-debian", s)
+    try { progress(s) } catch (_: Exception) {}
+  }
+
+  private fun unpackBinaries(c: Context) {
+    val bin = binDir(c)
+    val lib = libDir(c)
+    bin.mkdirs()
+    lib.mkdirs()
+    copyAssetExec(c, "db_proot", File(bin, "proot"))
+    copyAssetExec(c, "db_loader", File(bin, "loader"))
+    copyAssetExec(c, "db_shmem", File(lib, "libandroid-shmem.so"))
+    copyAssetExec(c, "db_talloc", File(lib, "libtalloc.so.2"))
+  }
+
+  fun preflightProot(c: Context, progress: (String) -> Unit): Boolean {
+    ensureDirs(c)
+    var p: Process? = null
+    val argv = ArrayList<String>()
+    try {
+      argv.add(File(binDir(c), "proot").absolutePath)
+      argv.add("-0")
+      argv.add("--link2symlink")
+      argv.add("--kill-on-exit")
+      argv.add("/system/bin/echo")
+      argv.add("probe-ok")
+      val pb = ProcessBuilder(argv)
+      pb.redirectErrorStream(true)
+      val env = pb.environment()
+      env["PROOT_LOADER"] = File(binDir(c), "loader").absolutePath
+      env["PROOT_TMP_DIR"] = File(dir(c), "tmp").absolutePath
+      env["LD_LIBRARY_PATH"] = libDir(c).absolutePath
+      env.remove("PROOT_NO_SECCOMP")
+      env["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
+      p = pb.start()
+      val finished = p.waitFor(20, TimeUnit.SECONDS)
+      if (!finished) {
+        p.destroyForcibly()
+        p.waitFor(2, TimeUnit.SECONDS)
+        writePreflightReport(c, "timeout after 20 seconds", argv, readAll(p.inputStream))
+        say(progress, "proot host preflight timed out")
+        return false
+      }
+      val output = readAll(p.inputStream)
+      val rc = p.exitValue()
+      val ok = rc == 0 && output.contains("probe-ok")
+      if (ok) {
+        File(dir(c), "preflight-report.txt").delete()
+        say(progress, "proot host preflight passed")
+      } else {
+        val failure = preflightFailureLabel(rc)
+        writePreflightReport(c, "exit=$rc ($failure)", argv, output)
+        say(progress, "proot host preflight failed: $failure")
+      }
+      return ok
+    } catch (e: Exception) {
+      writePreflightReport(c, "exception=${e.javaClass.simpleName}: ${e.message}", argv, "")
+      say(progress, "proot host preflight failed: ${e.javaClass.simpleName}")
+      return false
+    } finally {
+      if (p != null && p.isAlive) p.destroyForcibly()
+    }
+  }
+
+  private fun preflightFailureLabel(rc: Int): String = when (rc) {
+    159 -> "SIGSYS (system call blocked by Android kernel policy)"
+    139 -> "SIGSEGV (native process crashed)"
+    126 -> "execution denied (permission or executable format)"
+    127 -> "executable or required loader not found"
+    else -> if (rc < 0) "process did not return an exit status" else "process exited unsuccessfully"
+  }
+
+  private fun writePreflightReport(c: Context, result: String, argv: List<String>, output: String) {
+    try {
+      val report = buildString {
+        append("result: ").append(result).append('\n')
+        append("command: ").append(argv.joinToString(" ")).append('\n')
+        append("PROOT_LOADER: ").append(File(binDir(c), "loader").absolutePath).append('\n')
+        append("PROOT_TMP_DIR: ").append(File(dir(c), "tmp").absolutePath).append('\n')
+        append("LD_LIBRARY_PATH: ").append(libDir(c).absolutePath).append('\n')
+        append("output:\n").append(output)
+      }
+      writeText(File(dir(c), "preflight-report.txt"), report)
+    } catch (_: Exception) {}
+  }
+
+  fun preflightReport(c: Context): String {
+    val f = File(dir(c), "preflight-report.txt")
+    if (!f.isFile) return ""
+    return try { f.readText() } catch (e: Exception) { "report unreadable: ${e.javaClass.simpleName}" }
+  }
+
+  private fun httpGet(url: String, auth: String?, accept: String?, timeoutMs: Int): String {
+    val conn = URL(url).openConnection() as HttpURLConnection
+    conn.connectTimeout = timeoutMs
+    conn.readTimeout = timeoutMs
+    conn.useCaches = false
+    if (auth != null) conn.setRequestProperty("Authorization", "Bearer $auth")
+    if (accept != null) conn.setRequestProperty("Accept", accept)
+    val code = conn.responseCode
+    if (code != 200) {
+      conn.disconnect()
+      throw IOException("HTTP $code from ${hostOf(url)}")
+    }
+    val body = readAll(conn.inputStream)
+    conn.disconnect()
+    return body
+  }
+
+  private fun hostOf(url: String): String = try { URL(url).host } catch (_: Exception) { url }
+
+  private fun resolveLayer(): String {
+    val tok = httpGet(REG_AUTH, null, null, 15_000)
+    val token = JSONObject(tok).optString("token", "").takeIf { it.isNotEmpty() }
+      ?: throw IOException("registry auth failed")
+    val list = httpGet(
+      REG + "manifests/" + TAG_VER, token,
+      "application/vnd.docker.distribution.manifest.list.v2+json," +
+        " application/vnd.oci.image.index.v1+json", 20_000
+    )
+    val lm = JSONObject(list)
+    val mans = lm.optJSONArray("manifests") ?: throw IOException("no manifest list")
+    var armDigest: String? = null
+    for (i in 0 until mans.length()) {
+      val m = mans.optJSONObject(i) ?: continue
+      val p = m.optJSONObject("platform") ?: continue
+      if (p.optString("os") == "linux" && p.optString("architecture") == "arm64") {
+        armDigest = m.optString("digest", "").takeIf { it.isNotEmpty() }
+        break
+      }
+    }
+    if (armDigest == null) throw IOException("no linux/arm64 manifest for $TAG_VER")
+    val man = httpGet(
+      REG + "manifests/" + armDigest, token,
+      "application/vnd.docker.distribution.manifest.v2+json," +
+        " application/vnd.oci.image.manifest.v1+json", 20_000
+    )
+    val layers = JSONObject(man).optJSONArray("layers")
+    if (layers == null || layers.length() == 0) throw IOException("image has no layers")
+    val digest = layers.optJSONObject(0)?.optString("digest", "").orEmpty()
+    if (digest.isEmpty()) throw IOException("layer digest missing")
+    return digest
+  }
+
+  private fun downloadBlob(digest: String, dst: File, progress: (String) -> Unit) {
+    val tokBody = httpGet(REG_AUTH, null, null, 15_000)
+    val token = JSONObject(tokBody).optString("token", "").takeIf { it.isNotEmpty() }
+      ?: throw IOException("registry auth failed")
+    val conn = URL(REG + "blobs/" + digest).openConnection() as HttpURLConnection
+    conn.connectTimeout = 20_000
+    conn.readTimeout = 60_000
+    conn.useCaches = false
+    conn.setRequestProperty("Authorization", "Bearer $token")
+    if (conn.responseCode != 200) throw IOException("blob HTTP ${conn.responseCode}")
+    val total = conn.contentLengthLong
+    val tmp = File(dst.parentFile, dst.name + ".part")
+    conn.inputStream.use { input ->
+      FileOutputStream(tmp).use { out ->
+        val buf = ByteArray(1 shl 16)
+        var done = 0L
+        var n: Int
+        while (input.read(buf).also { n = it } > 0) {
+          out.write(buf, 0, n)
+          done += n
+          if (total > 0 && done % (8 shl 20) < buf.size) {
+            say(progress, "downloading Debian rootfs... ${done / (1 shl 20)} MB / ${total / (1 shl 20)} MB")
+          }
+        }
+      }
+    }
+    if (dst.exists()) dst.delete()
+    if (!tmp.renameTo(dst)) throw IOException("blob rename failed")
+  }
+
+  private fun extract(c: Context, blob: File, progress: (String) -> Unit) {
+    val rootfs = rootfsDir(c)
+    rootfs.mkdirs()
+    FileInputStream(blob).use { input ->
+      TarGz.extractAll(input, rootfs, true, progress) { destDir, name, target, exec ->
+        debLink(destDir, name, target, exec)
+      }
+    }
+  }
+
+  private fun debLink(destDir: File, name: String, target: String, exec: Boolean) {
+    try {
+      val dst = File(destDir, name)
+      dst.parentFile?.mkdirs()
+      if (dst.exists()) dst.delete()
+      var t = target
+      if (t.startsWith("/")) t = relFromRoot(name, t.substring(1))
+      try {
+        Os.symlink(t, dst.absolutePath)
+      } catch (_: Exception) {
+        return
+      }
+      if (exec) dst.setExecutable(true, false)
+    } catch (_: Exception) {}
+  }
+
+  private fun relFromRoot(linkName: String, rootRel: String): String {
+    var depth = 0
+    for (ch in linkName) if (ch == '/') depth++
+    val b = StringBuilder()
+    for (i in 0 until depth) b.append("../")
+    b.append(rootRel)
+    return b.toString()
+  }
+
+  private fun configure(c: Context) {
+    val rootfs = rootfsDir(c)
+    writeText(
+      File(rootfs, "etc/apt/sources.list"),
+      "deb http://deb.debian.org/debian $TAG_VER main contrib non-free non-free-firmware\n" +
+        "deb http://security.debian.org/debian-security $TAG_VER-security main contrib non-free non-free-firmware\n"
+    )
+    File(rootfs, "etc/apt/sources.list.d").listFiles()?.forEach { it.delete() }
+    writeText(
+      File(rootfs, "etc/resolv.conf"),
+      "nameserver 127.0.0.1\n# DNS rides on http_proxy (in-app bridge)\n"
+    )
+    writeText(
+      File(rootfs, "etc/apt/apt.conf.d/99antigravity"),
+      "APT::Install-Recommends \"false\";\n" +
+        "Acquire::Retries \"3\";\n" +
+        "Dpkg::Options { \"--force-confnew\"; };\n"
+    )
+    writeText(
+      File(rootfs, "root/.gitconfig"),
+      "[safe]\n\tdirectory = *\n" +
+        "[http]\n\tlowSpeedLimit = 1000\n\tlowSpeedTime = 30\n\tpostBuffer = 524288000\n"
+    )
+    File(rootfs, "root/project").mkdirs()
+    File(rootfs, "tmp").mkdirs()
+  }
+
+  private fun writeMarker(f: File, s: String) {
+    writeText(f, s)
+  }
+
+  fun prootArgv(c: Context, command: String): ArrayList<String> {
+    val rootfs = rootfsDir(c).absolutePath
+    val bin = binDir(c).absolutePath
+    val home = homeDir(c).absolutePath
+    val a = ArrayList<String>()
+    a.add("$bin/proot")
+    a.add("--rootfs=$rootfs")
+    a.add("--cwd=/root")
+    a.add("-0")
+    a.add("--kill-on-exit")
+    a.add("--link2symlink")
+    a.add("--bind=/dev")
+    a.add("--bind=/proc")
+    a.add("--bind=/sys")
+    val workspace = File(c.filesDir, "projects")
+    val bind = if (workspace.isDirectory) workspace else c.filesDir
+    a.add("--bind=${bind.absolutePath}:${bind.absolutePath}")
+    val dl = File("/storage/emulated/0/Download")
+    if (dl.isDirectory) a.add("--bind=${dl.absolutePath}:${dl.absolutePath}")
+    a.add("--bind=$home:$home")
+    a.add("/bin/bash")
+    a.add("-c")
+    a.add(command)
+    return a
+  }
+
+  fun guestProcess(c: Context, command: String): ProcessBuilder {
+    ensureDirs(c)
+    val pb = ProcessBuilder(prootArgv(c, command))
+    pb.redirectErrorStream(true)
+    val e = pb.environment()
+    val rootfs = rootfsDir(c).absolutePath
+    e["PROOT_LOADER"] = File(binDir(c), "loader").absolutePath
+    e["PROOT_TMP_DIR"] = File(dir(c), "tmp").absolutePath
+    e["LD_LIBRARY_PATH"] = libDir(c).absolutePath
+    e["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
+    e.remove("PROOT_NO_SECCOMP")
+
+    val pp = ProxyServer.ensureStarted(c)
+    if (pp > 0) {
+      val px = "http://127.0.0.1:$pp"
+      e["http_proxy"] = px
+      e["https_proxy"] = px
+      e["HTTP_PROXY"] = px
+      e["HTTPS_PROXY"] = px
+      val no = "127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16"
+      e["no_proxy"] = no
+      e["NO_PROXY"] = no
+    }
+    e["DEBIAN_FRONTEND"] = "noninteractive"
+    e["HOME"] = "/root"
+    e["USER"] = "root"
+    e["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    e["TMPDIR"] = "/tmp"
+    e["TERM"] = "xterm-256color"
+    if (File(rootfs, "etc/ssl/certs/ca-certificates.crt").isFile) {
+      val ca = "/etc/ssl/certs/ca-certificates.crt"
+      e["SSL_CERT_FILE"] = ca
+      e["CURL_CA_BUNDLE"] = ca
+      e["GIT_SSL_CAINFO"] = ca
+      e["REQUESTS_CA_BUNDLE"] = ca
+      e["PIP_CERT"] = ca
+    }
+    val gh = c.getSharedPreferences("github_settings", Context.MODE_PRIVATE)
+      .getString("pat", null)
+    if (!gh.isNullOrBlank()) e["GH_TOKEN"] = gh.trim()
+    return pb
+  }
+
+  fun runGuest(c: Context, command: String, out: StringBuilder?, timeoutSec: Int): Int {
+    var p: Process? = null
+    var watchdog: Thread? = null
+    try {
+      p = guestProcess(c, command).start()
+      val fp = p
+      watchdog = Thread({
+        try {
+          Thread.sleep(maxOf(0L, timeoutSec.toLong()) * 1000L)
+          fp.destroyForcibly()
+        } catch (_: InterruptedException) {}
+      }, "antigravity-guest-timeout").apply {
+        isDaemon = true
+        start()
+      }
+      val s = readAll(p.inputStream)
+      out?.append(s)
+      if (!p.waitFor(timeoutSec.toLong(), TimeUnit.SECONDS)) {
+        p.destroy()
+        return -1
+      }
+      return p.exitValue()
+    } catch (e: Exception) {
+      out?.append(e.toString())
+      return -1
+    } finally {
+      watchdog?.interrupt()
+      if (p != null && p.isAlive) {
+        try { p.destroyForcibly() } catch (_: Exception) {}
+      }
+    }
+  }
+
+  fun probe(c: Context, progress: (String) -> Unit): Boolean {
+    ensureDirs(c)
+    return try {
+      val out = StringBuilder()
+      val rc = runGuest(c, "echo probe-ok", out, 30)
+      val ok = rc == 0 && out.toString().contains("probe-ok")
+      if (ok) {
+        writeMarker(File(dir(c), ".probe"), "ok\n")
+        File(dir(c), "probe-report.txt").delete()
+        say(progress, "proot probe passed")
+      } else {
+        File(dir(c), ".probe").delete()
+        try {
+          val rep = "proot probe failed  rc=$rc\nargv: ${prootArgv(c, "echo probe-ok").joinToString(" ")}\noutput:\n$out\n"
+          writeText(File(dir(c), "probe-report.txt"), rep)
+        } catch (_: Exception) {}
+        say(progress, "proot probe failed (rc=$rc): $out")
+      }
+      ok
+    } catch (e: Exception) {
+      File(dir(c), ".probe").delete()
+      try { writeText(File(dir(c), "probe-report.txt"), "proot probe crashed: $e\n") } catch (_: Exception) {}
+      say(progress, "proot probe crashed: $e")
+      false
+    }
+  }
+
+  fun aptRecoveryCommand(): String =
+    "set -e; " +
+      "export DEBIAN_FRONTEND=noninteractive; " +
+      "apt-get update; " +
+      "mkdir -p /tmp/antigravity-debconf; " +
+      "cd /tmp/antigravity-debconf; " +
+      "rm -f ./*.deb; " +
+      "apt-get download debconf perl-base; " +
+      "set -- ./*.deb; " +
+      "test -f \$1; " +
+      "for f in \$@; do dpkg-deb -x \$f /; done; " +
+      "test -x /usr/bin/perl; " +
+      "test -x /usr/sbin/dpkg-preconfigure; " +
+      "test -x /usr/share/debconf/frontend; " +
+      "/usr/bin/perl -e 'print qq(perl-ok)'; " +
+      "dpkg --configure -a; " +
+      "apt-get install -y --no-install-recommends git ca-certificates; " +
+      "git --version; " +
+      "test -s /etc/ssl/certs/ca-certificates.crt; " +
+      "if dpkg --audit | grep -q .; then exit 1; fi"
+
+  private fun aptBootstrap(c: Context, progress: (String) -> Unit): Boolean {
+    File(dir(c), ".apt-ready").delete()
+    val out = StringBuilder()
+    val rc = runGuest(c, aptRecoveryCommand(), out, 900)
+    if (rc != 0) {
+      say(progress, "apt/debconf file recovery failed (rc=$rc): ${tail(out)}")
+      return false
+    }
+    if (!out.contains("git version")) {
+      say(progress, "apt recovery completed without Git verification output: ${tail(out)}")
+      return false
+    }
+    return try {
+      writeMarker(File(dir(c), ".apt-ready"), "debconf + dpkg + git + ca-certificates verified\n")
+      say(progress, "apt + debconf + git + CA verified: ${tail(out)}")
+      true
+    } catch (e: IOException) {
+      say(progress, "could not save apt-ready marker: $e")
+      false
+    }
+  }
+
+  private fun tail(out: StringBuilder): String {
+    val s = out.toString().trim()
+    return if (s.length <= 2400) s else s.substring(s.length - 2400)
+  }
+
+  private fun copyAssetExec(c: Context, name: String, dst: File) {
+    c.assets.open(name).use { input ->
+      val tmp = File(dst.parentFile, dst.name + ".part")
+      FileOutputStream(tmp).use { output ->
+        val buf = ByteArray(64 * 1024)
+        var n: Int
+        while (input.read(buf).also { n = it } > 0) output.write(buf, 0, n)
+      }
+      if (dst.exists()) dst.delete()
+      if (!tmp.renameTo(dst)) throw IOException("rename failed: $dst")
+    }
+    makeExec(dst)
+  }
+
+  private fun makeExec(f: File) {
+    try {
+      Os.chmod(f.absolutePath, 493)
+    } catch (_: Exception) {
+      f.setExecutable(true, false)
+    }
+  }
+
+  private fun writeText(f: File, s: String) {
+    f.parentFile?.mkdirs()
+    FileOutputStream(f).use { it.write(s.toByteArray(Charsets.UTF_8)) }
+  }
+
+  private fun readAll(input: InputStream): String = input.use { it.readBytes().toString(Charsets.UTF_8) }
+
+  private fun sizeOf(f: File): Long {
+    if (!f.exists()) return 0
+    if (f.isFile) return f.length()
+    val children = f.listFiles() ?: return 0
+    var total = 0L
+    for (ch in children) total += sizeOf(ch)
+    return total
+  }
+
+  fun human(bytes: Long): String = when {
+    bytes >= 1024L * 1024 * 1024 -> String.format("%.1f GB", bytes / 1073741824.0)
+    bytes >= 1024L * 1024 -> String.format("%.0f MB", bytes / 1048576.0)
+    else -> String.format("%.0f KB", bytes / 1024.0)
+  }
+}
