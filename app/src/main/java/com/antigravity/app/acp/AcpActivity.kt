@@ -11,6 +11,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
@@ -43,6 +44,8 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var modelSpinner: Spinner
   private lateinit var modeSpinner: Spinner
   private lateinit var btnConnect: Button
+  private lateinit var btnConnectionSettings: Button
+  private lateinit var connectionPanel: LinearLayout
   private lateinit var btnNew: Button
   private lateinit var btnSetup: Button
   private lateinit var btnClear: Button
@@ -86,6 +89,12 @@ class AcpActivity : AppCompatActivity() {
     modelSpinner = findViewById(R.id.model)
     modeSpinner = findViewById(R.id.mode)
     btnConnect = findViewById(R.id.btn_connect)
+    btnConnectionSettings = findViewById(R.id.btn_connection_settings)
+    connectionPanel = findViewById(R.id.connection_panel)
+    btnConnectionSettings.setOnClickListener {
+      connectionPanel.visibility = if (connectionPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+      refreshUi()
+    }
     btnNew = findViewById(R.id.btn_new)
     btnSetup = findViewById(R.id.btn_setup)
     btnClear = findViewById(R.id.btn_clear)
@@ -239,6 +248,7 @@ class AcpActivity : AppCompatActivity() {
           { params -> askPermission(params) }
         )
         connected = true
+        connectionPanel.visibility = View.GONE
         populateSpinners(session)
         appendLine("Connected. Session ${session.id}")
         refreshUi()
@@ -411,6 +421,7 @@ class AcpActivity : AppCompatActivity() {
 
   private fun refreshUi() {
     btnConnect.text = if (connected) "Disconnect" else "Connect"
+    btnConnectionSettings.text = if (connectionPanel.visibility == View.VISIBLE) "Hide settings" else "Connection"
     btnConnect.isEnabled = true
     btnSend.isEnabled = connected && !working
     btnStop.isEnabled = working
