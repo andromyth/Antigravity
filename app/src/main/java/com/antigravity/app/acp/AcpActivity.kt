@@ -119,7 +119,9 @@ class AcpActivity : AppCompatActivity() {
     port.setText(prefs.getString("port", "8765"))
     apiKey.setText(prefs.getString("api_key", ""))
     cwd.setText(intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/data/data/com.termux/files/home"))
-    local.isChecked = intent.getBooleanExtra("local_debian", prefs.getBoolean("local_debian", false))
+    val savedCwd = cwd.text.toString().trim()
+    val usesDebianWorkspace = savedCwd == "/root/project" || savedCwd.startsWith("/root/project/")
+    local.isChecked = intent.getBooleanExtra("local_debian", prefs.getBoolean("local_debian", false) || usesDebianWorkspace)
     if (intent.hasExtra("local_debian")) prefs.edit().putBoolean("local_debian", local.isChecked).apply()
     local.setOnCheckedChangeListener { _, checked ->
       prefs.edit().putBoolean("local_debian", checked).apply()
@@ -217,7 +219,35 @@ class AcpActivity : AppCompatActivity() {
     val hostValue = host.text.toString().trim().ifBlank { "127.0.0.1" }
     val portValue = port.text.toString().trim().toIntOrNull() ?: 8765
     val rawCwd = cwd.text.toString().trim().ifBlank { "/data/data/com.termux/files/home" }
-    val cwdValue = if (local.isChecked && rawCwd.startsWith("/data/data/com.termux")) "/root" else rawCwd
+    val useLocalDebian = local.isChecked || rawCwd == "/root/project" || rawCwd.startsWith("/root/project/")
+    if (useLocalDebian && !local.isChecked) {
+      local.isChecked = true
+      prefs.edit().putBoolean("local_debian", true).apply()
+    }
+    val cwdValue = if (useLocalDebian && rawCwd.startsWith("/data/data/com.termux")) "/root" else rawCwd
+    if (useLocalDebian && (cwdValue == "/root/project" || cwdValue.startsWith("/root/project/"))) {
+      val projectsRoot = java.io.File(filesDir, "projects").canonicalFile
+      val relative = cwdValue.removePrefix("/root/project").trimStart('/')
+      val workspace = java.io.File(projectsRoot, relative).canonicalFile
+      if (workspace != projectsRoot && !workspace.path.startsWith(projectsRoot.path + java.io.File.separator)) {
+        appendLine("[error] Workspace path must stay inside /root/project")
+        status.text = "Invalid workspace path"
+        refreshUi()
+        return
+      }
+      if (!workspace.exists() && !workspace.mkdirs()) {
+        appendLine("[error] Cannot create local workspace: $cwdValue")
+        status.text = "Workspace unavailable"
+        refreshUi()
+        return
+      }
+      if (!workspace.isDirectory) {
+        appendLine("[error] Workspace is not a directory: $cwdValue")
+        status.text = "Workspace unavailable"
+        refreshUi()
+        return
+      }
+    }
     val keyValue = apiKey.text.toString().trim().ifBlank { null }
 
     prefs.edit()
@@ -242,7 +272,7 @@ class AcpActivity : AppCompatActivity() {
             cwdValue,
             selectedValue(modelSpinner, modelChoices),
             selectedValue(modeSpinner, modeChoices)?.takeUnless { it == "auto" } ?: "accept-edits",
-            local.isChecked
+            useLocalDebian
           ),
           lifecycleScope,
           { event -> runOnUiThread { render(event) } },
