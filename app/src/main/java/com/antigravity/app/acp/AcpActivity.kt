@@ -11,6 +11,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
@@ -30,7 +31,9 @@ import kotlin.coroutines.resume
 
 class AcpActivity : AppCompatActivity() {
   private val engine = AcpEngine()
-  private val log = StringBuilder()
+  private val chatLog = StringBuilder()
+  private val thinkingLog = StringBuilder()
+  private val activityLog = StringBuilder()
 
   private lateinit var status: TextView
   private lateinit var host: EditText
@@ -41,10 +44,21 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var modelSpinner: Spinner
   private lateinit var modeSpinner: Spinner
   private lateinit var btnConnect: Button
+  private lateinit var btnConnectionSettings: Button
+  private lateinit var connectionPanel: LinearLayout
   private lateinit var btnNew: Button
   private lateinit var btnSetup: Button
   private lateinit var btnClear: Button
   private lateinit var messages: TextView
+  private lateinit var thoughts: TextView
+  private lateinit var activityMessages: TextView
+  private lateinit var chatScroll: ScrollView
+  private lateinit var thinkingScroll: ScrollView
+  private lateinit var activityScroll: ScrollView
+  private lateinit var tabChat: Button
+  private lateinit var tabThinking: Button
+  private lateinit var tabActivity: Button
+  private var activeTab = "chat"
   private lateinit var input: EditText
   private lateinit var btnSend: Button
   private lateinit var btnStop: Button
@@ -75,10 +89,28 @@ class AcpActivity : AppCompatActivity() {
     modelSpinner = findViewById(R.id.model)
     modeSpinner = findViewById(R.id.mode)
     btnConnect = findViewById(R.id.btn_connect)
+    btnConnectionSettings = findViewById(R.id.btn_connection_settings)
+    connectionPanel = findViewById(R.id.connection_panel)
+    btnConnectionSettings.setOnClickListener {
+      connectionPanel.visibility = if (connectionPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+      refreshUi()
+    }
     btnNew = findViewById(R.id.btn_new)
     btnSetup = findViewById(R.id.btn_setup)
     btnClear = findViewById(R.id.btn_clear)
     messages = findViewById(R.id.messages)
+    thoughts = findViewById(R.id.thoughts)
+    activityMessages = findViewById(R.id.activity_messages)
+    chatScroll = findViewById(R.id.chat_scroll)
+    thinkingScroll = findViewById(R.id.thinking_scroll)
+    activityScroll = findViewById(R.id.activity_scroll)
+    tabChat = findViewById(R.id.tab_chat)
+    tabThinking = findViewById(R.id.tab_thinking)
+    tabActivity = findViewById(R.id.tab_activity)
+    tabChat.setOnClickListener { showTab("chat") }
+    tabThinking.setOnClickListener { showTab("thinking") }
+    tabActivity.setOnClickListener { showTab("activity") }
+    showTab("chat")
     input = findViewById(R.id.input)
     btnSend = findViewById(R.id.btn_send)
     btnStop = findViewById(R.id.btn_stop)
@@ -87,7 +119,10 @@ class AcpActivity : AppCompatActivity() {
     port.setText(prefs.getString("port", "8765"))
     apiKey.setText(prefs.getString("api_key", ""))
     cwd.setText(intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/data/data/com.termux/files/home"))
-    local.isChecked = prefs.getBoolean("local_debian", false)
+    val savedCwd = cwd.text.toString().trim()
+    val usesDebianWorkspace = savedCwd == "/root/project" || savedCwd.startsWith("/root/project/")
+    local.isChecked = intent.getBooleanExtra("local_debian", prefs.getBoolean("local_debian", false) || usesDebianWorkspace)
+    if (intent.hasExtra("local_debian")) prefs.edit().putBoolean("local_debian", local.isChecked).apply()
     local.setOnCheckedChangeListener { _, checked ->
       prefs.edit().putBoolean("local_debian", checked).apply()
       refreshUi()
@@ -100,12 +135,18 @@ class AcpActivity : AppCompatActivity() {
       connect()
     }
     btnSetup.setOnClickListener { showSetup(null) }
-    btnClear.setOnClickListener { log.setLength(0); messages.text = "" }
+    btnClear.setOnClickListener {
+      chatLog.setLength(0)
+      thinkingLog.setLength(0)
+      activityLog.setLength(0)
+      streamMode = ""
+      flush()
+    }
     btnSend.setOnClickListener {
       val text = input.text.toString().trim()
       if (text.isEmpty() || !connected || working) return@setOnClickListener
       input.text.clear()
-      appendLine("You: $text")
+      appendChatLine("You: $text")
       working = true
       refreshUi()
       lifecycleScope.launch(Dispatchers.IO) {
@@ -151,21 +192,26 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun connect() {
-    if (local.isChecked && !Debian.agyReady(this)) {
-      status.text = "Installing agent engine into Debian..."
+    val selectedCwd = cwd.text.toString().trim()
+    if (selectedCwd == "/root/project" || selectedCwd.startsWith("/root/project/")) {
+      local.isChecked = true
+    }
+    if (local.isChecked && (!Debian.probeOk(this) || !Debian.agyReady(this))) {
+      status.text = "Preparing local Debian agent..."
       btnConnect.isEnabled = false
-      appendLine("Installing official agent engine into Debian (one time)...")
+      appendLine("Preparing Debian 12, Git, and the official agent engine...")
       lifecycleScope.launch {
         val ok = withContext(Dispatchers.IO) {
-          Debian.installAgy(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } }
+          Debian.install(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } } &&
+            Debian.probeOk(this@AcpActivity) && Debian.agyReady(this@AcpActivity)
         }
         btnConnect.isEnabled = true
         if (ok) {
           doConnect()
         } else {
-          status.text = "Agent engine install failed"
-          appendLine("[error] could not install agent engine")
-          showSetup("agent engine install failed")
+          status.text = "Local agent setup failed"
+          appendLine("[error] Debian or the official agent engine is not ready")
+          showSetup("local Debian agent setup failed")
         }
       }
       return
@@ -177,7 +223,35 @@ class AcpActivity : AppCompatActivity() {
     val hostValue = host.text.toString().trim().ifBlank { "127.0.0.1" }
     val portValue = port.text.toString().trim().toIntOrNull() ?: 8765
     val rawCwd = cwd.text.toString().trim().ifBlank { "/data/data/com.termux/files/home" }
-    val cwdValue = if (local.isChecked && rawCwd.startsWith("/data/data/com.termux")) "/root" else rawCwd
+    val useLocalDebian = local.isChecked || rawCwd == "/root/project" || rawCwd.startsWith("/root/project/")
+    if (useLocalDebian && !local.isChecked) {
+      local.isChecked = true
+      prefs.edit().putBoolean("local_debian", true).apply()
+    }
+    val cwdValue = if (useLocalDebian && rawCwd.startsWith("/data/data/com.termux")) "/root" else rawCwd
+    if (useLocalDebian && (cwdValue == "/root/project" || cwdValue.startsWith("/root/project/"))) {
+      val projectsRoot = java.io.File(filesDir, "projects").canonicalFile
+      val relative = cwdValue.removePrefix("/root/project").trimStart('/')
+      val workspace = java.io.File(projectsRoot, relative).canonicalFile
+      if (workspace != projectsRoot && !workspace.path.startsWith(projectsRoot.path + java.io.File.separator)) {
+        appendLine("[error] Workspace path must stay inside /root/project")
+        status.text = "Invalid workspace path"
+        refreshUi()
+        return
+      }
+      if (!workspace.exists() && !workspace.mkdirs()) {
+        appendLine("[error] Cannot create local workspace: $cwdValue")
+        status.text = "Workspace unavailable"
+        refreshUi()
+        return
+      }
+      if (!workspace.isDirectory) {
+        appendLine("[error] Workspace is not a directory: $cwdValue")
+        status.text = "Workspace unavailable"
+        refreshUi()
+        return
+      }
+    }
     val keyValue = apiKey.text.toString().trim().ifBlank { null }
 
     prefs.edit()
@@ -202,13 +276,14 @@ class AcpActivity : AppCompatActivity() {
             cwdValue,
             selectedValue(modelSpinner, modelChoices),
             selectedValue(modeSpinner, modeChoices)?.takeUnless { it == "auto" } ?: "accept-edits",
-            local.isChecked
+            useLocalDebian
           ),
           lifecycleScope,
           { event -> runOnUiThread { render(event) } },
           { params -> askPermission(params) }
         )
         connected = true
+        connectionPanel.visibility = View.GONE
         populateSpinners(session)
         appendLine("Connected. Session ${session.id}")
         refreshUi()
@@ -331,29 +406,57 @@ class AcpActivity : AppCompatActivity() {
 
   private fun appendStream(kind: String, text: String) {
     if (text.isEmpty()) return
+    val target = if (kind == "thought") thinkingLog else chatLog
     if (streamMode != kind) {
-      if (streamMode.isNotEmpty()) log.append("\n")
-      if (kind == "thought") log.append("[thinking] ")
+      if (streamMode.isNotEmpty()) target.append("\n")
       streamMode = kind
     }
-    log.append(text)
+    target.append(text)
+    flush()
+  }
+
+  private fun appendChatLine(line: String) {
+    if (streamMode.isNotEmpty()) chatLog.append("\n")
+    streamMode = ""
+    chatLog.append(line).append("\n")
     flush()
   }
 
   private fun appendLine(line: String) {
-    if (streamMode.isNotEmpty()) log.append("\n")
+    if (streamMode.isNotEmpty()) activityLog.append("\n")
     streamMode = ""
-    log.append(line).append("\n")
+    activityLog.append(line).append("\n")
+    flush()
+  }
+
+  private fun showTab(tab: String) {
+    activeTab = tab
+    chatScroll.visibility = if (tab == "chat") View.VISIBLE else View.GONE
+    thinkingScroll.visibility = if (tab == "thinking") View.VISIBLE else View.GONE
+    activityScroll.visibility = if (tab == "activity") View.VISIBLE else View.GONE
+    tabChat.isSelected = tab == "chat"
+    tabThinking.isSelected = tab == "thinking"
+    tabActivity.isSelected = tab == "activity"
+    tabChat.alpha = if (tab == "chat") 1f else 0.6f
+    tabThinking.alpha = if (tab == "thinking") 1f else 0.6f
+    tabActivity.alpha = if (tab == "activity") 1f else 0.6f
     flush()
   }
 
   private fun flush() {
-    messages.text = log.toString()
-    (messages.parent as? ScrollView)?.smoothScrollTo(0, messages.bottom)
+    messages.text = chatLog.toString()
+    thoughts.text = thinkingLog.toString()
+    activityMessages.text = activityLog.toString()
+    when (activeTab) {
+      "thinking" -> thinkingScroll.smoothScrollTo(0, thoughts.bottom)
+      "activity" -> activityScroll.smoothScrollTo(0, activityMessages.bottom)
+      else -> chatScroll.smoothScrollTo(0, messages.bottom)
+    }
   }
 
   private fun refreshUi() {
     btnConnect.text = if (connected) "Disconnect" else "Connect"
+    btnConnectionSettings.text = if (connectionPanel.visibility == View.VISIBLE) "Hide settings" else "Connection"
     btnConnect.isEnabled = true
     btnSend.isEnabled = connected && !working
     btnStop.isEnabled = working

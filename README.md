@@ -129,6 +129,21 @@ The rootfs lives at `files/debian/rootfs`; the proot toolkit is extracted by the
 package manager into `nativeLibraryDir` (see `app/src/main/jniLibs/arm64-v8a`).
 Preflight and probe reports are kept for diagnostics.
 
+## Local projects and agent workspace
+
+The home screen supports cloning HTTPS Git repositories directly into the app's
+private on-device workspace. Repositories are stored under the app's
+`files/projects` directory and exposed to the Debian agent as
+`/root/project/<repository>`. The app installs/verifies the Debian Git
+environment when needed, uses the saved GitHub PAT for authenticated HTTPS
+clones when available, and opens the cloned project in the official ACP engine.
+
+The ACP chat screen separates **Chat**, **Thinking**, and **Activity** streams.
+Connection details are collapsible so the connected experience stays focused
+on the conversation; model and mode controls remain available above the
+transcript. Projects created or cloned in the app use the local Debian engine,
+so they do not depend on the Termux localhost relay.
+
 ## Features
 
 - Start a task in a fresh remote sandbox and stream events live
