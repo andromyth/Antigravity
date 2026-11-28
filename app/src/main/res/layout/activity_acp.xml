@@ -5,35 +5,47 @@
   android:orientation="vertical"
   android:padding="12dp">
 
-  <TextView android:id="@+id/status"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:text="Not connected" android:textStyle="bold"/>
-
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal">
-    <EditText android:id="@+id/host"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2"
-      android:hint="Host" android:text="127.0.0.1" android:inputType="text"/>
-    <EditText android:id="@+id/port"
+    android:gravity="center_vertical" android:orientation="horizontal">
+    <TextView android:id="@+id/status"
       android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-      android:hint="Port" android:text="8765" android:inputType="number"/>
-    <Button android:id="@+id/btn_connect"
-      android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Connect"/>
+      android:text="Not connected" android:textStyle="bold"/>
+    <Button android:id="@+id/btn_connection_settings"
+      android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Connection"/>
   </LinearLayout>
 
-  <EditText android:id="@+id/apikey"
+  <LinearLayout android:id="@+id/connection_panel"
     android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:hint="Gemini API key (optional if agy is signed in)"
-    android:inputType="textPassword"/>
+    android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <EditText android:id="@+id/host"
+        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2"
+        android:hint="Host" android:text="127.0.0.1" android:inputType="text"/>
+      <EditText android:id="@+id/port"
+        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:hint="Port" android:text="8765" android:inputType="number"/>
+      <Button android:id="@+id/btn_connect"
+        android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Connect"/>
+    </LinearLayout>
 
-  <EditText android:id="@+id/cwd"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:hint="Workspace path on the CLI machine"
-    android:text="/data/data/com.termux/files/home" android:inputType="text"/>
+    <EditText android:id="@+id/apikey"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="Gemini API key (optional if agy is signed in)"
+      android:inputType="textPassword"/>
 
-  <CheckBox android:id="@+id/local_debian"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:text="Run agent in Debian sandbox (no Termux relay)"/>
+    <EditText android:id="@+id/cwd"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:hint="Workspace path on the CLI machine"
+      android:text="/data/data/com.termux/files/home" android:inputType="text"/>
+
+    <CheckBox android:id="@+id/local_debian"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:text="Run agent in Debian sandbox (no Termux relay)"/>
+
+    <Button android:id="@+id/btn_setup"
+      android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Setup instructions"/>
+  </LinearLayout>
 
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="horizontal">
@@ -45,8 +57,6 @@
 
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="horizontal">
-    <Button android:id="@+id/btn_setup"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Setup"/>
     <Button android:id="@+id/btn_new"
       android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="New session"/>
     <Button android:id="@+id/btn_clear"
