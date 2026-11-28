@@ -53,6 +53,8 @@ class AcpActivity : AppCompatActivity() {
   private var modeChoices: List<AcpChoice> = emptyList()
   private var usedTokens: Long? = null
   private var contextSize: Long? = null
+  private var permissionDialog: AlertDialog? = null
+  private var permissionResolver: ((JSONObject) -> Unit)? = null
 
   private val prefs by lazy { getSharedPreferences("acp_settings", Context.MODE_PRIVATE) }
 
@@ -105,6 +107,7 @@ class AcpActivity : AppCompatActivity() {
       }
     }
     btnStop.setOnClickListener {
+      resolvePermission(cancelledOutcome())
       engine.cancel()
       working = false
       appendLine("[cancelled]")
@@ -132,6 +135,7 @@ class AcpActivity : AppCompatActivity() {
   }
 
   override fun onDestroy() {
+    resolvePermission(cancelledOutcome())
     engine.close()
     super.onDestroy()
   }
@@ -178,6 +182,7 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun disconnect() {
+    resolvePermission(cancelledOutcome())
     engine.close()
     connected = false
     working = false
@@ -328,34 +333,80 @@ class AcpActivity : AppCompatActivity() {
     status.text = "$prefix · $model · $mode$usage"
   }
 
+  private fun resolvePermission(result: JSONObject) {
+    val resolver = permissionResolver ?: return
+    permissionResolver = null
+    val dialog = permissionDialog
+    permissionDialog = null
+    runCatching { dialog?.dismiss() }
+    resolver(result)
+  }
+
+  private fun optionLabel(option: JSONObject): String {
+    val name = option.optString("name")
+    if (name.isNotBlank()) return name
+    val kind = option.optString("kind").replace('_', ' ')
+    if (kind.isNotBlank()) return kind.replaceFirstChar { it.uppercase() }
+    return option.optString("optionId").ifBlank { "Option" }
+  }
+
   private suspend fun askPermission(params: JSONObject): JSONObject =
     suspendCancellableCoroutine { cont ->
       val tool = params.optJSONObject("toolCall")
       val title = tool?.optString("title").orEmpty().ifBlank { "Tool call" }
       val kind = tool?.optString("kind").orEmpty()
+      val command = tool?.optJSONObject("rawInput")?.optString("CommandLine").orEmpty()
       val options = params.optJSONArray("options") ?: JSONArray()
-      if (options.length() == 0) {
-        cont.resume(cancelledOutcome())
+      val optionList = (0 until options.length()).mapNotNull { options.optJSONObject(it) }
+      if (optionList.isEmpty()) {
+        if (cont.isActive) cont.resume(cancelledOutcome())
         return@suspendCancellableCoroutine
       }
-      val names = (0 until options.length()).map { i ->
-        val o = options.optJSONObject(i)
-        o?.optString("name")?.ifBlank { o.optString("optionId") } ?: "Option ${i + 1}"
-      }
+
+      val reject = optionList.firstOrNull { it.optString("kind").startsWith("reject") }
+
       runOnUiThread {
+        resolvePermission(cancelledOutcome())
         val done = AtomicBoolean(false)
-        fun finish(result: JSONObject) {
-          if (done.compareAndSet(false, true)) cont.resume(result)
+        permissionResolver = { result ->
+          if (done.compareAndSet(false, true) && cont.isActive) cont.resume(result)
         }
-        AlertDialog.Builder(this)
+
+        val message = buildString {
+          append(title)
+          if (command.isNotBlank() && !title.contains(command)) append("\n\n$command")
+          if (kind.isNotBlank()) append("\n\nKind: $kind")
+        }
+
+        val container = android.widget.LinearLayout(this).apply {
+          orientation = android.widget.LinearLayout.VERTICAL
+          setPadding(48, 16, 48, 16)
+        }
+        optionList.forEach { option ->
+          container.addView(Button(this).apply {
+            text = optionLabel(option)
+            isAllCaps = false
+            setOnClickListener {
+              resolvePermission(selectedOutcome(option.optString("optionId")))
+            }
+          })
+        }
+        if (reject == null) {
+          container.addView(Button(this).apply {
+            text = "Reject"
+            isAllCaps = false
+            setOnClickListener { resolvePermission(cancelledOutcome()) }
+          })
+        }
+
+        val dialog = AlertDialog.Builder(this)
           .setTitle("Permission required")
-          .setMessage(title + if (kind.isNotBlank()) "\n\nKind: $kind" else "")
-          .setItems(names.toTypedArray()) { _, which ->
-            val optionId = options.optJSONObject(which)?.optString("optionId").orEmpty()
-            finish(selectedOutcome(optionId))
-          }
-          .setOnCancelListener { finish(cancelledOutcome()) }
-          .show()
+          .setMessage(message)
+          .setView(container)
+          .setOnCancelListener { resolvePermission(cancelledOutcome()) }
+          .create()
+        permissionDialog = dialog
+        dialog.show()
       }
     }
 

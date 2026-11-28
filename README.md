@@ -35,7 +35,11 @@ app: it is passed to `agy` through ACP `authenticate` (`_meta.apiKey`).
 The client implements `initialize`, `authenticate`, `session/new`,
 `session/prompt`, `session/cancel`, `session/set_config_option`, streaming
 `session/update` variants (agent text, thoughts, tool calls, plans, usage,
-notices), and `session/request_permission` dialogs.
+notices), and `session/request_permission` dialogs. Each option returned by
+`agy` (Allow once / Always allow / Reject) is shown as its own button; **Stop**
+cancels any pending permission request. If a command was denied, start a new
+session before retrying it — `agy` will refuse to re-run a denied command in the
+same conversation.
 
 ## Cloud engine
 
