@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:orientation="vertical"
+  android:padding="12dp">
+
+  <TextView android:id="@+id/status"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Not connected" android:textStyle="bold"/>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <EditText android:id="@+id/host"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2"
+      android:hint="Host" android:text="127.0.0.1" android:inputType="text"/>
+    <EditText android:id="@+id/port"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+      android:hint="Port" android:text="8765" android:inputType="number"/>
+    <Button android:id="@+id/btn_connect"
+      android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Connect"/>
+  </LinearLayout>
+
+  <EditText android:id="@+id/apikey"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:hint="Gemini API key (optional if agy is signed in)"
+    android:inputType="textPassword"/>
+
+  <EditText android:id="@+id/cwd"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:hint="Workspace path on the CLI machine"
+    android:text="/data/data/com.termux/files/home" android:inputType="text"/>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <Spinner android:id="@+id/model"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
+    <Spinner android:id="@+id/mode"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
+  </LinearLayout>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <Button android:id="@+id/btn_setup"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Setup"/>
+    <Button android:id="@+id/btn_new"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="New session"/>
+    <Button android:id="@+id/btn_clear"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Clear"/>
+  </LinearLayout>
+
+  <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <TextView android:id="@+id/messages"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:textIsSelectable="true" android:textSize="13sp"/>
+  </ScrollView>
+
+  <EditText android:id="@+id/input"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:hint="Ask Antigravity..." android:maxLines="3"/>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <Button android:id="@+id/btn_send"
+      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Send"/>
+    <Button android:id="@+id/btn_stop"
+      android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Stop"/>
+  </LinearLayout>
+</LinearLayout>

@@ -18,5 +18,10 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <activity
+      android:name=".acp.AcpActivity"
+      android:exported="false"
+      android:label="Antigravity CLI"
+      android:windowSoftInputMode="adjustResize"/>
   </application>
 </manifest>

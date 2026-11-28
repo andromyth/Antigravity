@@ -1,0 +1,393 @@
+package com.antigravity.app.acp
+
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Bundle
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.antigravity.app.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+
+class AcpActivity : AppCompatActivity() {
+  private val engine = AcpEngine()
+  private val log = StringBuilder()
+
+  private lateinit var status: TextView
+  private lateinit var host: EditText
+  private lateinit var port: EditText
+  private lateinit var apiKey: EditText
+  private lateinit var cwd: EditText
+  private lateinit var modelSpinner: Spinner
+  private lateinit var modeSpinner: Spinner
+  private lateinit var btnConnect: Button
+  private lateinit var btnNew: Button
+  private lateinit var btnSetup: Button
+  private lateinit var btnClear: Button
+  private lateinit var messages: TextView
+  private lateinit var input: EditText
+  private lateinit var btnSend: Button
+  private lateinit var btnStop: Button
+
+  private var connected = false
+  private var working = false
+  private var suppressSpinner = false
+  private var streamMode = ""
+  private var modelChoices: List<AcpChoice> = emptyList()
+  private var modeChoices: List<AcpChoice> = emptyList()
+  private var usedTokens: Long? = null
+  private var contextSize: Long? = null
+
+  private val prefs by lazy { getSharedPreferences("acp_settings", Context.MODE_PRIVATE) }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    setContentView(R.layout.activity_acp)
+
+    status = findViewById(R.id.status)
+    host = findViewById(R.id.host)
+    port = findViewById(R.id.port)
+    apiKey = findViewById(R.id.apikey)
+    cwd = findViewById(R.id.cwd)
+    modelSpinner = findViewById(R.id.model)
+    modeSpinner = findViewById(R.id.mode)
+    btnConnect = findViewById(R.id.btn_connect)
+    btnNew = findViewById(R.id.btn_new)
+    btnSetup = findViewById(R.id.btn_setup)
+    btnClear = findViewById(R.id.btn_clear)
+    messages = findViewById(R.id.messages)
+    input = findViewById(R.id.input)
+    btnSend = findViewById(R.id.btn_send)
+    btnStop = findViewById(R.id.btn_stop)
+
+    host.setText(prefs.getString("host", "127.0.0.1"))
+    port.setText(prefs.getString("port", "8765"))
+    apiKey.setText(prefs.getString("api_key", ""))
+    cwd.setText(prefs.getString("cwd", "/data/data/com.termux/files/home"))
+
+    btnConnect.setOnClickListener { if (connected) disconnect() else connect() }
+    btnNew.setOnClickListener {
+      if (!connected) { connect(); return@setOnClickListener }
+      disconnect()
+      connect()
+    }
+    btnSetup.setOnClickListener { showSetup(null) }
+    btnClear.setOnClickListener { log.setLength(0); messages.text = "" }
+    btnSend.setOnClickListener {
+      val text = input.text.toString().trim()
+      if (text.isEmpty() || !connected || working) return@setOnClickListener
+      input.text.clear()
+      appendLine("You: $text")
+      working = true
+      refreshUi()
+      lifecycleScope.launch(Dispatchers.IO) {
+        try {
+          engine.prompt(text)
+        } catch (e: Exception) {
+          runOnUiThread { appendLine("[error] ${e.message}"); working = false; refreshUi() }
+        }
+      }
+    }
+    btnStop.setOnClickListener {
+      engine.cancel()
+      working = false
+      appendLine("[cancelled]")
+      refreshUi()
+    }
+
+    modelSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+      override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+        if (suppressSpinner || !connected) return
+        val choice = modelChoices.getOrNull(position) ?: return
+        applyOption(modelConfigId(), choice.value)
+      }
+      override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+    }
+    modeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+      override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+        if (suppressSpinner || !connected) return
+        val choice = modeChoices.getOrNull(position) ?: return
+        applyOption(modeConfigId(), choice.value)
+      }
+      override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+    }
+
+    refreshUi()
+  }
+
+  override fun onDestroy() {
+    engine.close()
+    super.onDestroy()
+  }
+
+  private fun connect() {
+    val hostValue = host.text.toString().trim().ifBlank { "127.0.0.1" }
+    val portValue = port.text.toString().trim().toIntOrNull() ?: 8765
+    val cwdValue = cwd.text.toString().trim().ifBlank { "/data/data/com.termux/files/home" }
+    val keyValue = apiKey.text.toString().trim().ifBlank { null }
+
+    prefs.edit()
+      .putString("host", hostValue)
+      .putString("port", portValue.toString())
+      .putString("api_key", keyValue ?: "")
+      .putString("cwd", cwdValue)
+      .apply()
+
+    status.text = "Connecting to $hostValue:$portValue..."
+    btnConnect.isEnabled = false
+    appendLine("Connecting to $hostValue:$portValue ($cwdValue)")
+
+    lifecycleScope.launch {
+      try {
+        val session = engine.connect(
+          AcpConfig(hostValue, portValue, keyValue, cwdValue, selectedValue(modelSpinner, modelChoices), selectedValue(modeSpinner, modeChoices)),
+          lifecycleScope,
+          { event -> runOnUiThread { render(event) } },
+          { params -> askPermission(params) }
+        )
+        connected = true
+        populateSpinners(session)
+        appendLine("Connected. Session ${session.id}")
+        refreshUi()
+      } catch (e: Exception) {
+        connected = false
+        status.text = "Connection failed"
+        appendLine("[error] ${e.message}")
+        showSetup(e.message)
+        refreshUi()
+      } finally {
+        btnConnect.isEnabled = true
+      }
+    }
+  }
+
+  private fun disconnect() {
+    engine.close()
+    connected = false
+    working = false
+    streamMode = ""
+    usedTokens = null
+    contextSize = null
+    appendLine("[disconnected]")
+    refreshUi()
+  }
+
+  private fun applyOption(configId: String, value: String) {
+    lifecycleScope.launch(Dispatchers.IO) {
+      try {
+        engine.setOption(configId, value)
+      } catch (e: Exception) {
+        runOnUiThread { Toast.makeText(this@AcpActivity, "Option failed: ${e.message}", Toast.LENGTH_SHORT).show() }
+      }
+    }
+  }
+
+  private fun modelConfigId(): String =
+    engine.session?.options?.firstOrNull { it.category == "model" }?.id ?: "model"
+
+  private fun modeConfigId(): String =
+    engine.session?.options?.firstOrNull { it.category == "mode" }?.id ?: "mode"
+
+  private fun selectedValue(spinner: Spinner, choices: List<AcpChoice>): String? =
+    choices.getOrNull(spinner.selectedItemPosition)?.value
+
+  private fun render(event: AcpEvent) {
+    when (event) {
+      is AcpEvent.Ready -> {
+        populateSpinners(event.session)
+        refreshUi()
+      }
+      is AcpEvent.AgentText -> appendStream("text", event.text)
+      is AcpEvent.AgentThought -> appendStream("thought", event.text)
+      is AcpEvent.ToolCall -> {
+        val kind = event.kind ?: "tool"
+        appendLine("[${kind}] ${event.title}")
+        event.detail?.let { appendLine(it) }
+      }
+      is AcpEvent.ToolUpdate -> {
+        val head = "[${event.status ?: "update"}]"
+        appendLine(head)
+        event.detail?.let { appendLine(it) }
+      }
+      is AcpEvent.Plan -> {
+        appendLine("Plan:")
+        event.entries.forEach { appendLine("  $it") }
+      }
+      is AcpEvent.Usage -> {
+        usedTokens = event.used
+        contextSize = event.size
+        refreshStatus()
+      }
+      is AcpEvent.Notice -> {
+        appendLine("[${event.severity}] ${event.title}" + (event.description?.let { ": $it" } ?: ""))
+      }
+      is AcpEvent.ModeChanged -> {
+        val idx = modeChoices.indexOfFirst { it.value == event.modeId }
+        if (idx >= 0) {
+          suppressSpinner = true
+          modeSpinner.setSelection(idx)
+          suppressSpinner = false
+        }
+        refreshStatus()
+      }
+      is AcpEvent.OptionsChanged -> {
+        engine.session?.let { populateSpinners(it) }
+      }
+      is AcpEvent.PromptDone -> {
+        appendLine("---")
+        working = false
+        refreshUi()
+      }
+      is AcpEvent.Error -> {
+        appendLine("[error] ${event.message}")
+        working = false
+        refreshUi()
+      }
+    }
+  }
+
+  private fun populateSpinners(session: AcpSession) {
+    modelChoices = session.models
+    modeChoices = session.modes
+    suppressSpinner = true
+    setSpinner(modelSpinner, modelChoices, session.currentModel)
+    setSpinner(modeSpinner, modeChoices, session.currentMode)
+    suppressSpinner = false
+    refreshStatus()
+  }
+
+  private fun setSpinner(spinner: Spinner, choices: List<AcpChoice>, current: String?) {
+    val names = if (choices.isEmpty()) listOf("default") else choices.map { it.name }
+    val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, names)
+    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+    spinner.adapter = adapter
+    val idx = choices.indexOfFirst { it.value == current }
+    if (idx >= 0) spinner.setSelection(idx)
+  }
+
+  private fun appendStream(kind: String, text: String) {
+    if (text.isEmpty()) return
+    if (streamMode != kind) {
+      if (streamMode.isNotEmpty()) log.append("\n")
+      if (kind == "thought") log.append("[thinking] ")
+      streamMode = kind
+    }
+    log.append(text)
+    flush()
+  }
+
+  private fun appendLine(line: String) {
+    if (streamMode.isNotEmpty()) log.append("\n")
+    streamMode = ""
+    log.append(line).append("\n")
+    flush()
+  }
+
+  private fun flush() {
+    messages.text = log.toString()
+    (messages.parent as? ScrollView)?.smoothScrollTo(0, messages.bottom)
+  }
+
+  private fun refreshUi() {
+    btnConnect.text = if (connected) "Disconnect" else "Connect"
+    btnConnect.isEnabled = true
+    btnSend.isEnabled = connected && !working
+    btnStop.isEnabled = working
+    input.isEnabled = connected
+    modelSpinner.isEnabled = connected
+    modeSpinner.isEnabled = connected
+    refreshStatus()
+  }
+
+  private fun refreshStatus() {
+    if (!connected) {
+      if (status.text != "Connection failed") status.text = "Not connected"
+      return
+    }
+    val session = engine.session
+    val model = modelChoices.getOrNull(modelSpinner.selectedItemPosition)?.name ?: session?.currentModel ?: "default"
+    val mode = modeChoices.getOrNull(modeSpinner.selectedItemPosition)?.name ?: session?.currentMode ?: "default"
+    val usage = if (usedTokens != null && contextSize != null) " · $usedTokens/$contextSize tokens" else ""
+    val prefix = if (working) "Running" else "Connected"
+    status.text = "$prefix · $model · $mode$usage"
+  }
+
+  private suspend fun askPermission(params: JSONObject): JSONObject =
+    suspendCancellableCoroutine { cont ->
+      val tool = params.optJSONObject("toolCall")
+      val title = tool?.optString("title").orEmpty().ifBlank { "Tool call" }
+      val kind = tool?.optString("kind").orEmpty()
+      val options = params.optJSONArray("options") ?: JSONArray()
+      if (options.length() == 0) {
+        cont.resume(cancelledOutcome())
+        return@suspendCancellableCoroutine
+      }
+      val names = (0 until options.length()).map { i ->
+        val o = options.optJSONObject(i)
+        o?.optString("name")?.ifBlank { o.optString("optionId") } ?: "Option ${i + 1}"
+      }
+      runOnUiThread {
+        val done = AtomicBoolean(false)
+        fun finish(result: JSONObject) {
+          if (done.compareAndSet(false, true)) cont.resume(result)
+        }
+        AlertDialog.Builder(this)
+          .setTitle("Permission required")
+          .setMessage(title + if (kind.isNotBlank()) "\n\nKind: $kind" else "")
+          .setItems(names.toTypedArray()) { _, which ->
+            val optionId = options.optJSONObject(which)?.optString("optionId").orEmpty()
+            finish(selectedOutcome(optionId))
+          }
+          .setOnCancelListener { finish(cancelledOutcome()) }
+          .show()
+      }
+    }
+
+  private fun selectedOutcome(optionId: String): JSONObject =
+    JSONObject().put("outcome", JSONObject().put("outcome", "selected").put("optionId", optionId))
+
+  private fun cancelledOutcome(): JSONObject =
+    JSONObject().put("outcome", JSONObject().put("outcome", "cancelled"))
+
+  private fun showSetup(error: String?) {
+    val cmd = "pkg install socat\n" +
+      "curl -fsSL https://antigravity.google/cli/install.sh | bash\n" +
+      "agy acp --login\n" +
+      "export GEMINI_API_KEY=YOUR_KEY\n" +
+      "socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:\"\$PREFIX/bin/agy acp\""
+    val message = buildString {
+      if (!error.isNullOrBlank()) append("Error: $error\n\n")
+      append("The official engine runs the real Antigravity CLI (agy) and talks ACP.\n\n")
+      append("In Termux:\n")
+      append(cmd)
+      append("\n\nThen Connect to 127.0.0.1:8765.\n")
+      append("agy acp --login uses your Google account. If you set GEMINI_API_KEY, the key is used instead.")
+    }
+    AlertDialog.Builder(this)
+      .setTitle("Official CLI engine")
+      .setMessage(message)
+      .setPositiveButton("Copy commands") { _, _ ->
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("Antigravity CLI setup", cmd))
+        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+      }
+      .setNegativeButton("Close", null)
+      .show()
+  }
+}

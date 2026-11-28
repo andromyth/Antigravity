@@ -18,6 +18,8 @@
     android:text="New conversation"/>
   <Button android:id="@+id/btn_artifacts" android:layout_width="match_parent" android:layout_height="wrap_content"
     android:text="Show artifacts"/>
+  <Button android:id="@+id/btn_acp" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:text="Official CLI engine (ACP)"/>
 
   <EditText android:id="@+id/input"
     android:layout_width="match_parent" android:layout_height="wrap_content"

@@ -1,9 +1,45 @@
 # Antigravity Mobile
 
-Unofficial Android client for the **cloud-managed Antigravity agent** on the Gemini
-Interactions API (`antigravity-preview-09-2026`). Runs tasks in a remote Linux
-sandbox, streams reasoning/tool output over SSE, continues conversations, and
-downloads the resulting environment snapshot.
+Unofficial Android client for Google Antigravity with two engines:
+
+- **Official CLI engine (ACP):** connects to the real `agy acp` server, the same
+  Agent Client Protocol endpoint the official IDE extensions use. This runs the
+  shared Antigravity agent harness with its own tools, permissions, models,
+  modes, plans, and artifacts. Authentication is handled by `agy` (Google
+  sign-in or `GEMINI_API_KEY`).
+- **Cloud engine:** the managed Antigravity agent on the Gemini Interactions API
+  (`antigravity-preview-09-2026`), running tasks in a remote Linux sandbox.
+
+## Official CLI engine (ACP)
+
+The official app/CLI/SDK all run the same agent harness. Editors drive it over
+ACP: `agy acp` speaks newline-delimited JSON-RPC on stdin/stdout. Android apps
+cannot share a process with Termux, so the app connects to a localhost TCP
+relay instead.
+
+In **Termux** on the same device:
+
+```bash
+pkg install socat
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+agy acp --login                 # Google sign-in (once)
+export GEMINI_API_KEY=...       # optional alternative to Google sign-in
+socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:"$PREFIX/bin/agy acp"
+```
+
+Then in the app tap **Official CLI engine (ACP)** and **Connect** to
+`127.0.0.1:8765`. The workspace path is resolved on the CLI side (default
+`/data/data/com.termux/files/home`).
+
+The client implements `initialize`, `authenticate`, `session/new`,
+`session/prompt`, `session/cancel`, `session/set_config_option`, streaming
+`session/update` variants (agent text, thoughts, tool calls, plans, usage,
+notices), and `session/request_permission` dialogs.
+
+## Cloud engine
+
+Runs tasks in a remote Linux sandbox, streams reasoning/tool output over SSE,
+continues conversations, and downloads the resulting environment snapshot.
 
 ## Features
 
@@ -19,8 +55,8 @@ downloads the resulting environment snapshot.
 - Auth: Google Sign-In (account identity) or a Gemini API key.
 
 > **Auth note:** Google Sign-In through `play-services-auth` returns an account
-> identity, not a Gemini API access token. Until an OAuth token exchange is
-> added, a Gemini API key is required to call the API.
+> identity, not a Gemini API access token. The cloud engine still needs a Gemini
+> API key. The official CLI engine uses `agy`'s own Google sign-in instead.
 
 ### Enabling Google Sign-In
 
@@ -41,13 +77,18 @@ is signed with the upload key above.
 
 ```
 app/src/main/java/com/antigravity/app/
-  MainActivity.kt              single-activity Views UI
+  MainActivity.kt              cloud engine UI
+  acp/AcpActivity.kt           official CLI (ACP) UI
+  acp/AcpClient.kt             JSON-RPC over newline-delimited transport
+  acp/AcpEngine.kt             ACP session/prompt/update mapping
+  acp/AcpTransport.kt          localhost socket transport
   data/ApiClient.kt            Interactions API + SSE client (org.json, OkHttp)
   data/AuthRepository.kt       SharedPreferences auth (API key / Google account)
   data/ConversationStore.kt    in-memory conversation store
   data/ArtifactManager.kt      tar download + extraction (commons-compress)
   util/Markdown.kt             lightweight markdown -> HTML
 app/src/main/res/layout/activity_main.xml
+app/src/main/res/layout/activity_acp.xml
 ```
 
 ## Build
@@ -95,6 +136,9 @@ keytool -genkeypair -v -keystore release.jks -alias antigravity \
 
 ## Limitations
 
-- Google Sign-In does not yet yield a Gemini API bearer token; API key fallback.
-- Conversations are in-memory (no Room/persistence yet).
+- The official CLI engine needs Termux + `agy` running a localhost relay; the
+  binary is not bundled in the APK.
+- Cloud engine Google Sign-In does not yet yield a Gemini API bearer token; API
+  key fallback.
+- Cloud conversations are in-memory (no Room/persistence yet).
 - No local device file access, terminal emulation, or desktop control.
