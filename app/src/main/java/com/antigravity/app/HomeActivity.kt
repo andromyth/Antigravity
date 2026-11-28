@@ -225,10 +225,10 @@ class HomeActivity : AppCompatActivity() {
               return@withContext false to "Debian Git environment is not ready. ${Debian.status(this@HomeActivity)}"
             }
           }
-          val command = "set -e; if [ -n \\"\$GH_TOKEN\\" ]; then " +
-            "git -c http.extraheader=\\"AUTHORIZATION: basic \\$(printf 'x-access-token:%s' \\"\$GH_TOKEN\\" | base64 -w0)\\" " +
-            "clone -- ${shellQuote(remote)} ${shellQuote(target.absolutePath)}; " +
-            "else git clone -- \${shellQuote(remote)} \${shellQuote(target.absolutePath)}; fi"
+          val command = "set -e; if [ -n \"\$GH_TOKEN\" ]; then " +
+            "AUTH=\$(printf %s \"x-access-token:\$GH_TOKEN\" | base64 -w0); " +
+            "git -c http.extraheader=\"AUTHORIZATION: basic \$AUTH\" clone -- ${shellQuote(remote)} ${shellQuote(target.absolutePath)}; " +
+            "else git clone -- ${shellQuote(remote)} ${shellQuote(target.absolutePath)}; fi"
           val output = StringBuilder()
           val code = Debian.runGuest(this@HomeActivity, command, output, 900)
           if (code == 0 && File(target, ".git").isDirectory) {
@@ -245,7 +245,7 @@ class HomeActivity : AppCompatActivity() {
       progress.dismiss()
       if (result.first) {
         val project = ProjectsStore.add(this@HomeActivity, folder, result.second)
-        Toast.makeText(this@HomeActivity, "Cloned \${project.name}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this@HomeActivity, "Cloned ${project.name}", Toast.LENGTH_SHORT).show()
         buildDeck()
         startActivity(Intent(this@HomeActivity, com.antigravity.app.acp.AcpActivity::class.java)
           .putExtra("cwd", project.path)
