@@ -36,6 +36,7 @@ object ProjectsStore {
   fun add(c: Context, name: String, path: String): Project {
     val clean = name.trim().ifBlank { "project" }
     val dir = path.trim().ifBlank { "/data/data/com.termux/files/home" }
+    list(c).firstOrNull { it.path == dir }?.let { return it }
     val project = Project(clean, dir)
     save(c, list(c) + project)
     return project
