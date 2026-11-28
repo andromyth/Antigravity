@@ -1,6 +1,8 @@
 package com.antigravity.app
 
 import android.app.AlertDialog
+import android.app.ProgressDialog
+import android.net.Uri
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -15,6 +17,9 @@ import com.antigravity.app.data.Project
 import com.antigravity.app.data.ProjectsStore
 import com.antigravity.app.sandbox.Debian
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HomeActivity : AppCompatActivity() {
   private lateinit var deck: LinearLayout
@@ -53,7 +58,10 @@ class HomeActivity : AppCompatActivity() {
     addSection("Projects")
     val projects = ProjectsStore.list(this)
     for (p in projects) deck.addView(projectCard(p))
-    deck.addView(card("+  New project", "name a Termux workspace · its own ACP sandbox", getColor(R.color.primary)) {
+    deck.addView(card("＋  Clone repository", "clone a Git repository into local device storage", getColor(R.color.primary)) {
+      cloneRepositoryDialog()
+    })
+    deck.addView(card("+  New project", "create a private on-device workspace", getColor(R.color.primary)) {
       newProjectDialog()
     })
 
@@ -108,32 +116,147 @@ class HomeActivity : AppCompatActivity() {
   }
 
   private fun openProject(p: Project) {
-    startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java).putExtra("cwd", p.path))
+    val localPath = File(filesDir, "projects").absolutePath
+    val localWorkspace = p.path == localPath || p.path.startsWith(localPath + File.separator)
+    startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java)
+      .putExtra("cwd", p.path)
+      .putExtra("local_debian", localWorkspace))
   }
 
   private fun newProjectDialog() {
     val name = EditText(this).apply { hint = "Project name" }
-    val path = EditText(this).apply {
-      hint = "Workspace path on the CLI machine"
-      setText("/data/data/com.termux/files/home")
-    }
-    val box = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      setPadding(48, 16, 48, 16)
-      addView(name)
-      addView(path)
+    AlertDialog.Builder(this)
+      .setTitle("New local project")
+      .setMessage("Creates a workspace in this app's private storage.")
+      .setView(name)
+      .setPositiveButton("Create", null)
+      .setNegativeButton("Cancel", null)
+      .create().also { dialog ->
+        dialog.setOnShowListener {
+          dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val folder = safeFolderName(name.text.toString())
+            if (folder.isBlank()) {
+              name.error = "Enter a valid project name"
+              return@setOnClickListener
+            }
+            val dir = File(File(filesDir, "projects"), folder)
+            if (dir.exists() || !dir.mkdirs()) {
+              name.error = "That project already exists or cannot be created"
+              return@setOnClickListener
+            }
+            val project = ProjectsStore.add(this, folder, dir.absolutePath)
+            dialog.dismiss()
+            Toast.makeText(this, "Created \${project.name}", Toast.LENGTH_SHORT).show()
+            buildDeck()
+          }
+        }
+        dialog.show()
+      }
+  }
+
+  private fun cloneRepositoryDialog() {
+    val url = EditText(this).apply {
+      hint = "https://github.com/owner/repository.git"
+      setSingleLine(true)
+      inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
     }
     AlertDialog.Builder(this)
-      .setTitle("New project")
-      .setMessage("The path must be readable by the Termux CLI.")
-      .setView(box)
-      .setPositiveButton("Create") { _, _ ->
-        val p = ProjectsStore.add(this, name.text.toString(), path.text.toString())
-        Toast.makeText(this, "Added ${p.name}", Toast.LENGTH_SHORT).show()
-        buildDeck()
-      }
+      .setTitle("Clone repository")
+      .setMessage("The repository will be cloned into this device's private projects folder.")
+      .setView(url)
+      .setPositiveButton("Clone", null)
       .setNegativeButton("Cancel", null)
-      .show()
+      .create().also { dialog ->
+        dialog.setOnShowListener {
+          dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val remote = url.text.toString().trim()
+            val parsed = runCatching { Uri.parse(remote) }.getOrNull()
+            if (parsed?.scheme != "https" || parsed.host.isNullOrBlank()) {
+              url.error = "Enter a valid HTTPS Git URL"
+              return@setOnClickListener
+            }
+            val folder = safeFolderName(parsed.lastPathSegment.orEmpty().removeSuffix(".git"))
+            if (folder.isBlank()) {
+              url.error = "Repository name is missing"
+              return@setOnClickListener
+            }
+            dialog.dismiss()
+            cloneRepository(remote, folder)
+          }
+        }
+        dialog.show()
+      }
+  }
+
+  private fun safeFolderName(value: String): String =
+    value.trim().replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('.', '-', '_')
+
+  private fun shellQuote(value: String): String =
+    "'" + value.replace("'", "'\\''") + "'"
+
+  private fun cloneRepository(remote: String, folder: String) {
+    val projects = File(filesDir, "projects")
+    val target = File(projects, folder)
+    if (target.exists()) {
+      Toast.makeText(this, "A project named $folder already exists", Toast.LENGTH_LONG).show()
+      return
+    }
+
+    val progress = ProgressDialog(this).apply {
+      setTitle("Cloning $folder")
+      setMessage("Preparing the local Debian Git environment…")
+      setProgressStyle(ProgressDialog.STYLE_SPINNER)
+      setCancelable(false)
+      show()
+    }
+
+    lifecycleScope.launch {
+      val result = withContext(Dispatchers.IO) {
+        try {
+          if (!projects.exists() && !projects.mkdirs()) {
+            return@withContext false to "Cannot create local projects folder"
+          }
+          if (!Debian.aptReady(this@HomeActivity) || !Debian.probeOk(this@HomeActivity)) {
+            val ready = Debian.install(this@HomeActivity) { message ->
+              runOnUiThread { if (!isFinishing) progress.setMessage(message) }
+            }
+            if (!ready || !Debian.aptReady(this@HomeActivity)) {
+              return@withContext false to "Debian Git environment is not ready. \${Debian.status(this@HomeActivity)}"
+            }
+          }
+          val command = "set -e; if [ -n \\"\$GH_TOKEN\\" ]; then " +
+            "git -c http.extraheader=\\"AUTHORIZATION: basic \\$(printf 'x-access-token:%s' \\"\$GH_TOKEN\\" | base64 -w0)\\" " +
+            "clone -- \${shellQuote(remote)} \${shellQuote(target.absolutePath)}; " +
+            "else git clone -- \${shellQuote(remote)} \${shellQuote(target.absolutePath)}; fi"
+          val output = StringBuilder()
+          val code = Debian.runGuest(this@HomeActivity, command, output, 900)
+          if (code == 0 && File(target, ".git").isDirectory) {
+            true to target.absolutePath
+          } else {
+            target.deleteRecursively()
+            false to output.toString().takeLast(1800).ifBlank { "git clone exited with code $code" }
+          }
+        } catch (e: Exception) {
+          target.deleteRecursively()
+          false to (e.message ?: e.javaClass.simpleName)
+        }
+      }
+      progress.dismiss()
+      if (result.first) {
+        val project = ProjectsStore.add(this@HomeActivity, folder, result.second)
+        Toast.makeText(this@HomeActivity, "Cloned \${project.name}", Toast.LENGTH_SHORT).show()
+        buildDeck()
+        startActivity(Intent(this@HomeActivity, com.antigravity.app.acp.AcpActivity::class.java)
+          .putExtra("cwd", project.path)
+          .putExtra("local_debian", true))
+      } else {
+        AlertDialog.Builder(this@HomeActivity)
+          .setTitle("Clone failed")
+          .setMessage(result.second)
+          .setPositiveButton("OK", null)
+          .show()
+      }
+    }
   }
 
   private fun card(title: String, subtitle: String, accent: Int, onClick: () -> Unit): View {
