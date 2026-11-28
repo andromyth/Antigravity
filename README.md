@@ -96,9 +96,11 @@ Tap **Debian sandbox (proot)** to install a real Debian 12 (bookworm) arm64
 userland inside the app, using the same proot-distro pattern as the secure
 OpenCode Android build:
 
-- Bundled proot + loader + `libtalloc` + `libandroid-shmem` assets are unpacked
-  into app-private storage and checked with a host preflight (`proot … echo
-  probe-ok`).
+- Bundled proot + loader + `libtalloc` + `libandroid-shmem` are packaged as
+  native libs (`libproot.so`, `libloader.so`, `libandroid-shmem.so`,
+  `libtalloc.so`) and run from `nativeLibraryDir`. Android blocks exec from
+  app-private files for `targetSdk 29+`, so this is the Play-compatible path.
+  The app checks them with a host preflight (`proot … echo probe-ok`).
 - The official `debian:bookworm` arm64 rootfs layer is resolved from the Docker
   registry and extracted with a pure-Java tar.gz extractor (symlink policy
   included). Expect ~48 MB download and ~150 MB extracted.
@@ -111,9 +113,9 @@ OpenCode Android build:
   `apt-get install git ca-certificates`; the screen reports `proot`/apt status
   and can run a guest shell test.
 
-The rootfs lives at `files/debian/rootfs`; the proot toolkit lives at
-`files/debian/bin` and `files/debian/lib`. Preflight and probe reports are kept
-for diagnostics.
+The rootfs lives at `files/debian/rootfs`; the proot toolkit is extracted by the
+package manager into `nativeLibraryDir` (see `app/src/main/jniLibs/arm64-v8a`).
+Preflight and probe reports are kept for diagnostics.
 
 ## Features
 

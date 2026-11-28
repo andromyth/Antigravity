@@ -23,8 +23,11 @@ object Debian {
 
   fun dir(c: Context): File = File(c.filesDir, "debian")
   fun rootfsDir(c: Context): File = File(dir(c), "rootfs")
-  fun binDir(c: Context): File = File(dir(c), "bin")
-  fun libDir(c: Context): File = File(dir(c), "lib")
+  fun nativeLibDir(c: Context): File = File(c.applicationInfo.nativeLibraryDir)
+  fun prootPath(c: Context): File = File(nativeLibDir(c), "libproot.so")
+  fun loaderPath(c: Context): File = File(nativeLibDir(c), "libloader.so")
+  fun shmemPath(c: Context): File = File(nativeLibDir(c), "libandroid-shmem.so")
+  fun tallocPath(c: Context): File = File(nativeLibDir(c), "libtalloc.so")
   fun homeDir(c: Context): File {
     val f = File(c.filesDir, "home")
     if (!f.exists()) f.mkdirs()
@@ -79,7 +82,7 @@ object Debian {
       installing = true
     }
     try {
-      say(progress, "repairing proot toolkit...")
+      say(progress, "checking native proot toolkit...")
       unpackBinaries(c)
 
       if (!preflightProot(c, progress)) {
@@ -132,14 +135,15 @@ object Debian {
   }
 
   private fun unpackBinaries(c: Context) {
-    val bin = binDir(c)
-    val lib = libDir(c)
-    bin.mkdirs()
-    lib.mkdirs()
-    copyAssetExec(c, "db_proot", File(bin, "proot"))
-    copyAssetExec(c, "db_loader", File(bin, "loader"))
-    copyAssetExec(c, "db_shmem", File(lib, "libandroid-shmem.so"))
-    copyAssetExec(c, "db_talloc", File(lib, "libtalloc.so.2"))
+    val n = nativeLibDir(c)
+    val missing = listOf("libproot.so", "libloader.so", "libandroid-shmem.so", "libtalloc.so")
+      .filterNot { File(n, it).isFile }
+    if (missing.isNotEmpty()) {
+      throw IOException("native proot toolkit missing from ${n.absolutePath}: ${missing.joinToString()}")
+    }
+    for (f in listOf(prootPath(c), loaderPath(c), shmemPath(c), tallocPath(c))) {
+      if (!f.canExecute()) f.setExecutable(true, false)
+    }
   }
 
   fun preflightProot(c: Context, progress: (String) -> Unit): Boolean {
@@ -147,7 +151,7 @@ object Debian {
     var p: Process? = null
     val argv = ArrayList<String>()
     try {
-      argv.add(File(binDir(c), "proot").absolutePath)
+      argv.add(prootPath(c).absolutePath)
       argv.add("-0")
       argv.add("--link2symlink")
       argv.add("--kill-on-exit")
@@ -156,9 +160,10 @@ object Debian {
       val pb = ProcessBuilder(argv)
       pb.redirectErrorStream(true)
       val env = pb.environment()
-      env["PROOT_LOADER"] = File(binDir(c), "loader").absolutePath
+      env["PROOT_LOADER"] = loaderPath(c).absolutePath
       env["PROOT_TMP_DIR"] = File(dir(c), "tmp").absolutePath
-      env["LD_LIBRARY_PATH"] = libDir(c).absolutePath
+      env["LD_LIBRARY_PATH"] = nativeLibDir(c).absolutePath
+      env["LD_PRELOAD"] = "${tallocPath(c).absolutePath}:${shmemPath(c).absolutePath}"
       env.remove("PROOT_NO_SECCOMP")
       env["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
       p = pb.start()
@@ -204,9 +209,10 @@ object Debian {
       val report = buildString {
         append("result: ").append(result).append('\n')
         append("command: ").append(argv.joinToString(" ")).append('\n')
-        append("PROOT_LOADER: ").append(File(binDir(c), "loader").absolutePath).append('\n')
+        append("PROOT_LOADER: ").append(loaderPath(c).absolutePath).append('\n')
         append("PROOT_TMP_DIR: ").append(File(dir(c), "tmp").absolutePath).append('\n')
-        append("LD_LIBRARY_PATH: ").append(libDir(c).absolutePath).append('\n')
+        append("LD_LIBRARY_PATH: ").append(nativeLibDir(c).absolutePath).append('\n')
+        append("LD_PRELOAD: ").append(tallocPath(c).absolutePath).append(':').append(shmemPath(c).absolutePath).append('\n')
         append("output:\n").append(output)
       }
       writeText(File(dir(c), "preflight-report.txt"), report)
@@ -369,10 +375,9 @@ object Debian {
 
   fun prootArgv(c: Context, command: String): ArrayList<String> {
     val rootfs = rootfsDir(c).absolutePath
-    val bin = binDir(c).absolutePath
     val home = homeDir(c).absolutePath
     val a = ArrayList<String>()
-    a.add("$bin/proot")
+    a.add(prootPath(c).absolutePath)
     a.add("--rootfs=$rootfs")
     a.add("--cwd=/root")
     a.add("-0")
@@ -399,9 +404,10 @@ object Debian {
     pb.redirectErrorStream(true)
     val e = pb.environment()
     val rootfs = rootfsDir(c).absolutePath
-    e["PROOT_LOADER"] = File(binDir(c), "loader").absolutePath
+    e["PROOT_LOADER"] = loaderPath(c).absolutePath
     e["PROOT_TMP_DIR"] = File(dir(c), "tmp").absolutePath
-    e["LD_LIBRARY_PATH"] = libDir(c).absolutePath
+    e["LD_LIBRARY_PATH"] = nativeLibDir(c).absolutePath
+    e["LD_PRELOAD"] = "${tallocPath(c).absolutePath}:${shmemPath(c).absolutePath}"
     e["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
     e.remove("PROOT_NO_SECCOMP")
 

@@ -13,8 +13,8 @@ android {
     applicationId 'com.antigravity.app'
     minSdk 26
     targetSdk 35
-    versionCode 12
-    versionName "1.4.0"
+    versionCode 13
+    versionName "1.4.1"
     vectorDrawables.useSupportLibrary true
   }
   signingConfigs {
@@ -44,6 +44,13 @@ android {
   }
   buildFeatures { buildConfig true }
   packaging {
+    jniLibs {
+      useLegacyPackaging = true
+      keepDebugSymbols.add("**/libproot.so")
+      keepDebugSymbols.add("**/libloader.so")
+      keepDebugSymbols.add("**/libandroid-shmem.so")
+      keepDebugSymbols.add("**/libtalloc.so")
+    }
     resources {
       excludes += '/META-INF/{AL2.0,LGPL2.1,notice}/**'
     }
