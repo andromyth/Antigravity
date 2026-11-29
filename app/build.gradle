@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
-def keystoreProps = new Properties()
-def keystoreFile = rootProject.file('keystore.properties')
-if (keystoreFile.exists()) {
-  keystoreFile.withInputStream { keystoreProps.load(it) }
-}
+def signingStoreFile = System.getenv('ANDROID_KEYSTORE_PATH')
+def signingStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def signingKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+def signingKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def releaseSigningConfigured = signingStoreFile && signingStorePassword && signingKeyAlias && signingKeyPassword
 
 android {
   namespace 'com.antigravity.app'
@@ -19,11 +19,11 @@ android {
   }
   signingConfigs {
     release {
-      if (keystoreFile.exists()) {
-        storeFile file(keystoreProps['storeFile'])
-        storePassword keystoreProps['storePassword']
-        keyAlias keystoreProps['keyAlias']
-        keyPassword keystoreProps['keyPassword']
+      if (releaseSigningConfigured) {
+        storeFile file(signingStoreFile)
+        storePassword signingStorePassword
+        keyAlias signingKeyAlias
+        keyPassword signingKeyPassword
       }
     }
   }
