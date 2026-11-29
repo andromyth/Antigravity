@@ -1,13 +1,11 @@
 package com.antigravity.app
 
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.text.method.LinkMovementMethod
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,12 +22,14 @@ import com.antigravity.app.data.InputPart
 import com.antigravity.app.data.InteractionEvent
 import com.antigravity.app.data.InteractionsApi
 import com.antigravity.app.data.defaultClient
+import com.antigravity.app.ui.AppSheet
 import com.antigravity.app.util.Markdown
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.common.api.ApiException
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -39,32 +39,45 @@ class MainActivity : AppCompatActivity() {
   private lateinit var api: InteractionsApi
   private lateinit var artifacts: ArtifactManager
 
+  private lateinit var btnBack: TextView
+  private lateinit var tvHeaderTitle: TextView
   private lateinit var status: TextView
-  private lateinit var btnSignIn: Button
-  private lateinit var btnApiKey: Button
-  private lateinit var btnNew: Button
-  private lateinit var btnArtifacts: Button
-  private lateinit var btnAcp: Button
-  private lateinit var btnGithub: Button
-  private lateinit var btnDebian: Button
+  private lateinit var btnSessions: TextView
+  private lateinit var btnNew: TextView
+  private lateinit var btnSignIn: TextView
+  private lateinit var btnApiKey: TextView
+  private lateinit var btnArtifacts: TextView
+  private lateinit var btnAcp: TextView
+  private lateinit var btnGithub: TextView
+  private lateinit var btnDebian: TextView
   private lateinit var input: EditText
-  private lateinit var btnSend: Button
-  private lateinit var btnStop: Button
+  private lateinit var btnPalette: TextView
+  private lateinit var btnSend: TextView
 
+  private lateinit var emptyHero: LinearLayout
+  private lateinit var heroTitle: TextView
   private lateinit var chatScroll: ScrollView
   private lateinit var chatContainer: LinearLayout
   private lateinit var messages: TextView
+  private lateinit var scrollPill: TextView
 
-  // Active AI message bubble tracking for live streaming
-  private var activeAiBubbleView: View? = null
+  // Active AI & Thinking bubble state
   private var activeAiTextView: TextView? = null
   private val activeAiBuffer = StringBuilder()
 
+  private var activeThoughtView: View? = null
+  private val activeThoughtBuffer = StringBuilder()
+  private var activeThoughtExpanded = false
+  private val stepTypesByIndex = mutableMapOf<Int, String>()
+
+  private val conversationIds = mutableListOf<Long>()
   private var conversationId: Long? = null
   private var interactionId: String? = null
   private var environmentId: String? = null
   private var working = false
-  private val log = StringBuilder()
+  private var pinnedBottom = true
+  private var progScroll = false
+  private var lastScrollY = 0
 
   private val signInLauncher = registerForActivityResult(StartActivityForResult()) { result ->
     try {
@@ -107,21 +120,47 @@ class MainActivity : AppCompatActivity() {
     api = InteractionsApi(defaultClient(), auth.currentAuth())
     artifacts = ArtifactManager(applicationContext)
 
+    btnBack = findViewById(R.id.btn_back)
+    tvHeaderTitle = findViewById(R.id.tv_header_title)
     status = findViewById(R.id.status)
+    btnSessions = findViewById(R.id.btn_sessions)
+    btnNew = findViewById(R.id.btn_new)
     btnSignIn = findViewById(R.id.btn_signin)
     btnApiKey = findViewById(R.id.btn_apikey)
-    btnNew = findViewById(R.id.btn_new)
     btnArtifacts = findViewById(R.id.btn_artifacts)
     btnAcp = findViewById(R.id.btn_acp)
     btnGithub = findViewById(R.id.btn_github)
     btnDebian = findViewById(R.id.btn_debian)
     input = findViewById(R.id.input)
+    btnPalette = findViewById(R.id.btn_palette)
     btnSend = findViewById(R.id.btn_send)
-    btnStop = findViewById(R.id.btn_stop)
 
+    emptyHero = findViewById(R.id.empty_hero)
+    heroTitle = findViewById(R.id.hero_title)
     chatScroll = findViewById(R.id.main_chat_scroll)
     chatContainer = findViewById(R.id.chat_container)
     messages = findViewById(R.id.messages)
+    scrollPill = findViewById(R.id.scroll_pill)
+
+    val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    heroTitle.text = "Good " + when {
+      h < 5 -> "evening"
+      h < 12 -> "morning"
+      h < 18 -> "afternoon"
+      else -> "evening"
+    }
+
+    btnBack.setOnClickListener {
+      AppSheet.haptic(it)
+      finish()
+    }
+    AppSheet.attachPress(btnBack)
+
+    btnSessions.setOnClickListener {
+      AppSheet.haptic(it)
+      showConversationsSheet()
+    }
+    AppSheet.attachPress(btnSessions)
 
     btnSignIn.setOnClickListener {
       try {
@@ -142,53 +181,92 @@ class MainActivity : AppCompatActivity() {
       startActivity(Intent(this, com.antigravity.app.sandbox.DebianActivity::class.java))
     }
     btnNew.setOnClickListener {
-      lifecycleScope.launch {
-        conversationId = store.create("New conversation")
-        interactionId = null
-        environmentId = null
-        log.setLength(0)
-        chatContainer.removeAllViews()
-        finalizeAiBubble()
-        store.updateConversation(conversationId!!, status = "idle")
-        refreshUi()
-      }
+      AppSheet.haptic(it)
+      startNewConversation()
     }
-    btnArtifacts.setOnClickListener {
-      if (environmentId == null) {
-        Toast.makeText(this, "No environment yet", Toast.LENGTH_SHORT).show()
-        return@setOnClickListener
-      }
-      lifecycleScope.launch {
-        try {
-          val tar = artifacts.download(environmentId!!, api)
-          val files = artifacts.extract(tar, environmentId!!)
-          val names = files.joinToString("\n") { it.name }
-          runOnUiThread {
-            AlertDialog.Builder(this@MainActivity).setTitle("Artifacts (${files.size})")
-              .setMessage(if (names.isNotBlank()) names else "(no files)")
-              .setPositiveButton("OK", null).show()
-          }
-        } catch (e: Exception) {
-          runOnUiThread { Toast.makeText(this@MainActivity, "Artifact error: ${e.message}", Toast.LENGTH_LONG).show() }
+    AppSheet.attachPress(btnNew)
+
+    btnArtifacts.setOnClickListener { showArtifacts() }
+
+    btnPalette.setOnClickListener {
+      AppSheet.haptic(it)
+      showMenuSheet()
+    }
+    AppSheet.attachPress(btnPalette)
+
+    btnSend.setOnClickListener {
+      AppSheet.haptic(it)
+      if (working) {
+        working = false
+        finalizeThoughtBox()
+        finalizeAiBubble()
+        lifecycleScope.launch { interactionId?.let { api.cancelInteraction(it) } }
+        refreshUi()
+      } else {
+        val text = input.text.toString().trim()
+        if (text.isNotEmpty()) {
+          input.text.clear()
+          send(text)
         }
       }
     }
-    btnSend.setOnClickListener {
-      val text = input.text.toString().trim()
-      if (text.isNotEmpty() && !working) {
-        input.text.clear()
-        send(text)
-      }
-    }
-    btnStop.setOnClickListener {
-      working = false
-      finalizeAiBubble()
-      lifecycleScope.launch { interactionId?.let { api.cancelInteraction(it) } }
-      refreshUi()
-    }
+    AppSheet.attachPress(btnSend)
 
+    setupScrolling()
     setupChips()
     refreshUi()
+  }
+
+  private fun setupScrolling() {
+    chatScroll.viewTreeObserver.addOnScrollChangedListener {
+      val prev = lastScrollY
+      val y = chatScroll.scrollY
+      lastScrollY = y
+      if (progScroll) return@addOnScrollChangedListener
+      pinnedBottom = if (y < prev - 8) false else isAtBottom()
+      syncScrollPill()
+    }
+
+    chatScroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+      if ((bottom - top) != (oldBottom - oldTop) && pinnedBottom && !isFinishing && !isDestroyed) {
+        chatScroll.post { scrollToEnd(immediate = true) }
+      }
+    }
+
+    chatScroll.setOnTouchListener { _, ev ->
+      if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) progScroll = false
+      false
+    }
+
+    scrollPill.setOnClickListener {
+      AppSheet.haptic(it)
+      pinnedBottom = true
+      syncScrollPill()
+      scrollToEnd(immediate = false)
+    }
+    AppSheet.attachPress(scrollPill)
+  }
+
+  private fun isAtBottom(): Boolean {
+    val child = chatScroll.getChildAt(0) ?: return true
+    return child.bottom - (chatScroll.height + chatScroll.scrollY) <= AppSheet.dp(this, 36)
+  }
+
+  private fun syncScrollPill() {
+    val show = chatContainer.childCount > 1 && !pinnedBottom && !isAtBottom()
+    scrollPill.visibility = if (show) View.VISIBLE else View.GONE
+  }
+
+  private fun scrollToEnd(immediate: Boolean = false) {
+    chatScroll.post {
+      val child = chatScroll.getChildAt(0) ?: return@post
+      val targetY = maxOf(0, child.bottom - chatScroll.height)
+      progScroll = true
+      if (immediate) chatScroll.scrollTo(0, targetY)
+      else chatScroll.smoothScrollTo(0, targetY)
+      lastScrollY = targetY
+      chatScroll.postDelayed({ progScroll = false }, 220)
+    }
   }
 
   private fun setupChips() {
@@ -212,20 +290,204 @@ class MainActivity : AppCompatActivity() {
     input.requestFocus()
   }
 
+  private fun startNewConversation() {
+    lifecycleScope.launch {
+      val id = store.create("New conversation")
+      conversationIds.add(0, id)
+      conversationId = id
+      interactionId = null
+      environmentId = null
+      tvHeaderTitle.text = "Cloud Agent"
+      clearTranscriptViews()
+      store.updateConversation(id, status = "idle")
+      refreshUi()
+    }
+  }
+
+  private fun clearTranscriptViews() {
+    chatContainer.removeAllViews()
+    chatContainer.addView(messages)
+    finalizeThoughtBox()
+    finalizeAiBubble()
+    emptyHero.visibility = View.VISIBLE
+    scrollPill.visibility = View.GONE
+  }
+
+  private fun showConversationsSheet() {
+    lifecycleScope.launch {
+      val sheet = AppSheet.show(this@MainActivity, "Cloud conversations", "Switch or start a new chat") ?: return@launch
+      sheet.row("＋", "New conversation", "start a fresh cloud session", getColor(R.color.primary)) {
+        sheet.dismiss()
+        startNewConversation()
+      }
+      for (id in conversationIds) {
+        val conv = store.get(id) ?: continue
+        val msgs = store.messages(id)
+        val active = id == conversationId
+        sheet.row(
+          if (active) "●" else "💬",
+          conv.title,
+          "${msgs.size} messages · ${conv.status}",
+          getColor(R.color.primary),
+          active = active
+        ) {
+          sheet.dismiss()
+          loadConversation(id)
+        }
+      }
+      sheet.pill("Close", AppSheet.QUIET)
+    }
+  }
+
+  private fun loadConversation(id: Long) {
+    lifecycleScope.launch {
+      val conv = store.get(id) ?: return@launch
+      val msgs = store.messages(id)
+      conversationId = id
+      interactionId = conv.interactionId
+      environmentId = conv.environmentId
+      tvHeaderTitle.text = conv.title
+      clearTranscriptViews()
+      if (msgs.isNotEmpty()) {
+        emptyHero.visibility = View.GONE
+        for (m in msgs) {
+          if (m.role == "user") addUserMessageBubble(m.content)
+          else {
+            appendAiText(m.content)
+            finalizeAiBubble()
+          }
+        }
+      }
+      refreshUi()
+    }
+  }
+
+  private fun showMenuSheet() {
+    val sheet = AppSheet.show(this, "Cloud menu", "Session & environment actions") ?: return
+    sheet.row("＋", "New conversation", "reset context and environment", getColor(R.color.primary)) {
+      sheet.dismiss()
+      startNewConversation()
+    }
+    sheet.row("≡", "Conversations", "switch between cloud chats", getColor(R.color.primary)) {
+      sheet.dismiss()
+      showConversationsSheet()
+    }
+    sheet.row("📦", "Show artifacts", "download & extract sandbox output", getColor(R.color.primary)) {
+      sheet.dismiss()
+      showArtifacts()
+    }
+    sheet.row("⚡", "Official CLI (ACP)", "switch to local Debian / Termux agent", getColor(R.color.primary)) {
+      sheet.dismiss()
+      startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java))
+    }
+    sheet.row("🔑", "Gemini API key", "configure or update key", getColor(R.color.primary)) {
+      sheet.dismiss()
+      promptForApiKey()
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showArtifacts() {
+    if (environmentId == null) {
+      Toast.makeText(this, "No environment yet", Toast.LENGTH_SHORT).show()
+      return
+    }
+    lifecycleScope.launch {
+      try {
+        val tar = artifacts.download(environmentId!!, api)
+        val files = artifacts.extract(tar, environmentId!!)
+        val names = files.joinToString("\n") { it.name }
+        runOnUiThread {
+          AppSheet.show(this@MainActivity, "Artifacts (${files.size})", environmentId)
+            ?.msg(if (names.isNotBlank()) names else "(no files)")
+            ?.pill("Close", AppSheet.QUIET)
+        }
+      } catch (e: Exception) {
+        runOnUiThread { Toast.makeText(this@MainActivity, "Artifact error: ${e.message}", Toast.LENGTH_LONG).show() }
+      }
+    }
+  }
+
   /**
    * Adds the user command to the right in a Yellow Box.
    */
   private fun addUserMessageBubble(commandText: String) {
+    emptyHero.visibility = View.GONE
     val view = layoutInflater.inflate(R.layout.item_chat_user, chatContainer, false)
     val tvText = view.findViewById<TextView>(R.id.tv_user_text)
     val tvTime = view.findViewById<TextView>(R.id.tv_user_time)
 
     tvText.text = commandText
-    val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-    tvTime.text = sdf.format(Date())
+    tvTime.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
     chatContainer.addView(view)
-    chatScroll.post { chatScroll.smoothScrollTo(0, chatContainer.bottom) }
+    if (pinnedBottom) scrollToEnd(immediate = false)
+  }
+
+  /**
+   * Expandable Thinking Box (collapsed by default, click to expand).
+   */
+  private fun appendThoughtText(chunk: String) {
+    if (chunk.isEmpty()) return
+    emptyHero.visibility = View.GONE
+    activeThoughtBuffer.append(chunk)
+
+    if (activeThoughtView == null) {
+      val v = layoutInflater.inflate(R.layout.item_chat_thought, chatContainer, false)
+      activeThoughtExpanded = false
+      v.findViewById<LinearLayout>(R.id.thought_card).setOnClickListener {
+        AppSheet.haptic(it)
+        activeThoughtExpanded = !activeThoughtExpanded
+        updateThoughtBox(v, activeThoughtBuffer.toString(), activeThoughtExpanded, working)
+      }
+      chatContainer.addView(v)
+      activeThoughtView = v
+    }
+    activeThoughtView?.let { updateThoughtBox(it, activeThoughtBuffer.toString(), activeThoughtExpanded, true) }
+    if (pinnedBottom) scrollToEnd(immediate = false)
+  }
+
+  private fun updateThoughtBox(v: View, text: String, expanded: Boolean, streaming: Boolean) {
+    val tvLabel = v.findViewById<TextView>(R.id.tv_thought_label)
+    val tvChevron = v.findViewById<TextView>(R.id.tv_thought_chevron)
+    val tvPreview = v.findViewById<TextView>(R.id.tv_thought_preview)
+    val tvBody = v.findViewById<TextView>(R.id.tv_thought_body)
+
+    tvLabel.text = if (streaming) "THINKING…" else "THINKING"
+    tvChevron.text = if (expanded) "▾" else "▸"
+
+    if (expanded) {
+      tvPreview.visibility = View.GONE
+      tvBody.visibility = View.VISIBLE
+      val clean = text.trim().ifEmpty { "…" }
+      tvBody.text = if (streaming) "$clean▍" else clean
+    } else {
+      tvBody.visibility = View.GONE
+      if (streaming) {
+        tvPreview.visibility = View.VISIBLE
+        val win = text.trim().takeLast(240)
+        tvPreview.text = if (win.isEmpty()) "…" else "$win▍"
+      } else {
+        tvPreview.visibility = View.GONE
+      }
+    }
+  }
+
+  private fun finalizeThoughtBox() {
+    val v = activeThoughtView
+    if (v != null) {
+      val capturedText = activeThoughtBuffer.toString()
+      var capturedExpanded = activeThoughtExpanded
+      updateThoughtBox(v, capturedText, capturedExpanded, false)
+      v.findViewById<LinearLayout>(R.id.thought_card).setOnClickListener {
+        AppSheet.haptic(it)
+        capturedExpanded = !capturedExpanded
+        updateThoughtBox(v, capturedText, capturedExpanded, false)
+      }
+    }
+    activeThoughtView = null
+    activeThoughtBuffer.setLength(0)
+    activeThoughtExpanded = false
   }
 
   /**
@@ -233,6 +495,8 @@ class MainActivity : AppCompatActivity() {
    */
   private fun appendAiText(chunk: String) {
     if (chunk.isEmpty()) return
+    emptyHero.visibility = View.GONE
+    finalizeThoughtBox()
     activeAiBuffer.append(chunk)
 
     if (activeAiTextView == null) {
@@ -251,13 +515,12 @@ class MainActivity : AppCompatActivity() {
 
       tvText.text = activeAiBuffer.toString()
       chatContainer.addView(view)
-      activeAiBubbleView = view
       activeAiTextView = tvText
     } else {
       activeAiTextView?.text = activeAiBuffer.toString()
     }
 
-    chatScroll.post { chatScroll.smoothScrollTo(0, chatContainer.bottom) }
+    if (pinnedBottom) scrollToEnd(immediate = false)
   }
 
   private fun finalizeAiBubble() {
@@ -273,7 +536,6 @@ class MainActivity : AppCompatActivity() {
         }
       }
     }
-    activeAiBubbleView = null
     activeAiTextView = null
     activeAiBuffer.setLength(0)
   }
@@ -282,57 +544,54 @@ class MainActivity : AppCompatActivity() {
     val email = auth.googleEmail()
     val hasKey = auth.getApiKey() != null
     status.text = when {
-      email != null && hasKey -> "Signed in as $email  Env: ${environmentId ?: "none"}"
-      hasKey -> "API key configured  Env: ${environmentId ?: "none"}"
-      email != null -> "Signed in as $email — add a Gemini API key"
+      email != null && hasKey -> "Signed in as $email · Env: ${environmentId ?: "none"}"
+      hasKey -> "API key ready · Env: ${environmentId ?: "none"}"
+      email != null -> "Signed in as $email — add Gemini API key"
       else -> "Not authenticated"
     }
-    btnSend.isEnabled = !working
-    btnStop.isEnabled = working
-    input.isEnabled = !working
+    if (working) {
+      btnSend.text = "■"
+      btnSend.setBackgroundResource(R.drawable.bg_stop)
+      btnSend.setTextColor(getColor(R.color.error))
+    } else {
+      btnSend.text = "↑"
+      btnSend.setBackgroundResource(R.drawable.bg_send)
+      btnSend.setTextColor(getColor(R.color.on_primary))
+    }
   }
 
   private fun showGoogleSetupDialog() {
     val sha1 = "48:D4:0D:87:FA:D3:0A:AB:EC:5B:D0:D3:5A:C5:91:3F:7F:0B:4A:FE"
     val msg = "Google Sign-In returned DEVELOPER_ERROR (status 10).\n\n" +
-      "This device or build is not registered in the Google Cloud Console OAuth consent / Android client credentials.\n\n" +
-      "Package name:\ncom.antigravity.app\n\n" +
-      "SHA-1:\n$sha1\n\n" +
-      "Until that client exists, use a Gemini API key."
-    AlertDialog.Builder(this)
-      .setTitle("Google Sign-In not configured")
-      .setMessage(msg)
-      .setPositiveButton("Use API key") { _, _ -> promptForApiKey() }
-      .setNeutralButton("Copy SHA-1") { _, _ ->
+      "Package: com.antigravity.app\nSHA-1: $sha1\n\nUse a Gemini API key until an OAuth Android client is configured."
+    AppSheet.show(this, "Google Sign-In not configured")
+      ?.msg(msg)
+      ?.pill("Use API key", AppSheet.PRIMARY) { promptForApiKey() }
+      ?.pill("Copy SHA-1", AppSheet.QUIET) {
         val cm = getSystemService(ClipboardManager::class.java)
         cm.setPrimaryClip(ClipData.newPlainText("SHA-1", sha1))
         Toast.makeText(this, "SHA-1 copied", Toast.LENGTH_SHORT).show()
       }
-      .setNegativeButton("Close", null)
-      .show()
+      ?.pill("Close", AppSheet.QUIET)
   }
 
   private fun promptForApiKey(message: String? = null) {
-    val edit = EditText(this)
-    edit.hint = "Gemini API key"
+    val sheet = AppSheet.show(this, "Enter Gemini API key", message) ?: return
+    val edit = sheet.input("Gemini API key")
     edit.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-    val builder = AlertDialog.Builder(this)
-      .setTitle("Enter API key")
-      .setView(edit)
-      .setPositiveButton("Save") { _, _ ->
-        val key = edit.text.toString().trim()
-        if (key.isEmpty()) {
-          Toast.makeText(this, "Key not saved", Toast.LENGTH_SHORT).show()
-          return@setPositiveButton
-        }
-        auth.setApiKey(key)
-        api = InteractionsApi(defaultClient(), auth.currentAuth())
-        refreshUi()
-        Toast.makeText(this, "API key saved", Toast.LENGTH_SHORT).show()
+    sheet.pill("Save", AppSheet.PRIMARY, autoDismiss = false) {
+      val key = edit.text.toString().trim()
+      if (key.isEmpty()) {
+        Toast.makeText(this, "Key not saved", Toast.LENGTH_SHORT).show()
+        return@pill
       }
-      .setNegativeButton("Cancel", null)
-    if (message != null) builder.setMessage(message)
-    builder.show()
+      auth.setApiKey(key)
+      api = InteractionsApi(defaultClient(), auth.currentAuth())
+      refreshUi()
+      sheet.dismiss()
+      Toast.makeText(this, "API key saved", Toast.LENGTH_SHORT).show()
+    }
+    sheet.pill("Cancel", AppSheet.QUIET)
   }
 
   private fun send(text: String) {
@@ -341,16 +600,25 @@ class MainActivity : AppCompatActivity() {
       return
     }
     working = true
+    pinnedBottom = true
     refreshUi()
     addUserMessageBubble(text)
 
     lifecycleScope.launch {
-      if (conversationId == null) conversationId = store.create("New conversation")
+      if (conversationId == null) {
+        val title = text.trim().replace(Regex("\\s+"), " ").take(40)
+        val id = store.create(title)
+        conversationIds.add(0, id)
+        conversationId = id
+        tvHeaderTitle.text = title
+      }
       store.addMessage(conversationId!!, "user", text)
       store.updateConversation(conversationId!!, status = "running")
       val parts = listOf(InputPart("text", text = text))
       val req = CreateRequest(input = parts, environment = environmentId ?: "remote", previousInteractionId = interactionId, stream = true)
       var assistant = ""
+      stepTypesByIndex.clear()
+
       try {
         api.streamInteraction(req) { event ->
           when (event) {
@@ -358,20 +626,44 @@ class MainActivity : AppCompatActivity() {
               interactionId = event.id
               store.updateConversation(conversationId!!, interactionId = event.id)
             }
+            is InteractionEvent.StepStart -> {
+              val st = event.stepType?.lowercase(Locale.ROOT).orEmpty()
+              stepTypesByIndex[event.index] = st
+            }
             is InteractionEvent.StepDelta -> {
               val t = event.text ?: ""
-              assistant += t
-              runOnUiThread { appendAiText(t) }
+              val dt = event.deltaType?.lowercase(Locale.ROOT).orEmpty()
+              val st = stepTypesByIndex[event.index].orEmpty()
+              val isThought = dt.contains("thought") || dt.contains("reason") || st.contains("thought") || st.contains("reason")
+              if (isThought) {
+                runOnUiThread { appendThoughtText(t) }
+              } else {
+                assistant += t
+                runOnUiThread { appendAiText(t) }
+              }
+            }
+            is InteractionEvent.StepStop -> {
+              val st = stepTypesByIndex[event.index].orEmpty()
+              if (st.contains("thought") || st.contains("reason")) {
+                runOnUiThread { finalizeThoughtBox() }
+              }
             }
             is InteractionEvent.Completed -> {
               environmentId = event.environmentId
               store.updateConversation(conversationId!!, environmentId = event.environmentId, status = event.status)
               if (assistant.isNotEmpty()) store.addMessage(conversationId!!, "assistant", assistant)
-              else event.outputText?.let { store.addMessage(conversationId!!, "assistant", it) }
-              runOnUiThread { finalizeAiBubble() }
+              else event.outputText?.let {
+                store.addMessage(conversationId!!, "assistant", it)
+                runOnUiThread { appendAiText(it) }
+              }
+              runOnUiThread {
+                finalizeThoughtBox()
+                finalizeAiBubble()
+              }
             }
             is InteractionEvent.Error -> {
               runOnUiThread {
+                finalizeThoughtBox()
                 appendAiText("\n[error] ${event.message}\n")
                 finalizeAiBubble()
               }
@@ -381,12 +673,14 @@ class MainActivity : AppCompatActivity() {
         }
       } catch (e: Exception) {
         runOnUiThread {
+          finalizeThoughtBox()
           appendAiText("\n[error] ${e.message}\n")
           finalizeAiBubble()
         }
       }
       working = false
       runOnUiThread {
+        finalizeThoughtBox()
         finalizeAiBubble()
         refreshUi()
       }

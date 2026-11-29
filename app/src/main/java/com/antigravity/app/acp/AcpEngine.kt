@@ -33,7 +33,8 @@ data class AcpConfig(
   val cwd: String,
   val model: String?,
   val mode: String?,
-  val localDebian: Boolean = false
+  val localDebian: Boolean = false,
+  val resumeSessionId: String? = null
 )
 
 sealed class AcpEvent {
@@ -126,12 +127,7 @@ class AcpEngine {
       }
     }
 
-    val newSession = c.request("session/new", JSONObject().apply {
-      put("cwd", config.cwd)
-      put("mcpServers", JSONArray())
-    }, 60_000)
-
-    val parsed = parseSession(newSession)
+    val parsed = openOrResumeSession(c, config.cwd, config.resumeSessionId)
     session = parsed
 
     if (!config.model.isNullOrBlank()) {
@@ -144,6 +140,39 @@ class AcpEngine {
     val ready = session ?: parsed
     onEvent(AcpEvent.Ready(ready, authMethods))
     ready
+  }
+
+  suspend fun switchSession(cwd: String, resumeSessionId: String? = null): AcpSession = withContext(Dispatchers.IO) {
+    val c = client ?: throw AcpException(-32000, "Not connected")
+    val prevModel = session?.currentModel
+    val prevMode = session?.currentMode
+    val parsed = openOrResumeSession(c, cwd, resumeSessionId)
+    session = parsed
+    if (!prevModel.isNullOrBlank()) runCatching { setOptionInternal("model", prevModel) }
+    if (!prevMode.isNullOrBlank()) runCatching { setOptionInternal("mode", prevMode) }
+    val ready = session ?: parsed
+    onEvent?.invoke(AcpEvent.Ready(ready, emptyList()))
+    ready
+  }
+
+  private suspend fun openOrResumeSession(c: AcpClient, cwd: String, resumeSessionId: String?): AcpSession {
+    if (!resumeSessionId.isNullOrBlank()) {
+      val loaded = runCatching {
+        c.request("session/load", JSONObject().apply {
+          put("sessionId", resumeSessionId)
+          put("cwd", cwd)
+          put("mcpServers", JSONArray())
+        }, 15_000)
+      }.getOrNull()
+      if (loaded != null && loaded.optString("sessionId").isNotBlank()) {
+        return parseSession(loaded)
+      }
+    }
+    val created = c.request("session/new", JSONObject().apply {
+      put("cwd", cwd)
+      put("mcpServers", JSONArray())
+    }, 60_000)
+    return parseSession(created)
   }
 
   suspend fun prompt(text: String) {

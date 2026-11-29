@@ -1,22 +1,25 @@
 package com.antigravity.app.acp
 
-import android.app.AlertDialog
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.method.LinkMovementMethod
+import android.view.Gravity
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -24,10 +27,11 @@ import androidx.lifecycle.lifecycleScope
 import com.antigravity.app.R
 import com.antigravity.app.data.GithubApi
 import com.antigravity.app.data.defaultClient
-import com.antigravity.app.github.GithubActivity
 import com.antigravity.app.github.GitRepoHelper
 import com.antigravity.app.github.GitRepoInfo
+import com.antigravity.app.github.GithubActivity
 import com.antigravity.app.sandbox.Debian
+import com.antigravity.app.ui.AppSheet
 import com.antigravity.app.util.Markdown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -35,7 +39,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,64 +49,83 @@ import kotlin.coroutines.resume
 
 class AcpActivity : AppCompatActivity() {
   private val engine = AcpEngine()
-  private val chatLog = StringBuilder()
-  private val thinkingLog = StringBuilder()
   private val activityLog = StringBuilder()
 
+  // Header & Chrome
+  private lateinit var btnBack: TextView
+  private lateinit var tvHeaderTitle: TextView
   private lateinit var status: TextView
+  private lateinit var tvSpend: TextView
+  private lateinit var btnSessions: TextView
+  private lateinit var btnConnectionSettings: TextView
+
+  // Connection Panel
+  private lateinit var connectionPanel: LinearLayout
   private lateinit var host: EditText
   private lateinit var port: EditText
   private lateinit var apiKey: EditText
   private lateinit var cwd: EditText
   private lateinit var local: CheckBox
-  private lateinit var modelSpinner: Spinner
-  private lateinit var modeSpinner: Spinner
   private lateinit var btnConnect: Button
-  private lateinit var btnConnectionSettings: Button
-  private lateinit var connectionPanel: LinearLayout
-  private lateinit var btnNew: Button
   private lateinit var btnSetup: Button
-  private lateinit var btnClear: Button
 
   // Git & GitHub Toolbar
   private lateinit var gitRepoBar: LinearLayout
   private lateinit var tvRepoName: TextView
   private lateinit var tvGitBranch: TextView
   private lateinit var tvGitStatus: TextView
-  private lateinit var btnGitTools: Button
+  private lateinit var btnGitTools: TextView
 
-  // Chat stream views
+  // Transcript & Hero
+  private lateinit var chatScroll: ScrollView
+  private lateinit var emptyHero: LinearLayout
+  private lateinit var heroTitle: TextView
+  private lateinit var heroSub: TextView
+  private lateinit var suggestBox: LinearLayout
   private lateinit var chatContainer: LinearLayout
   private lateinit var messages: TextView
-  private lateinit var thoughts: TextView
-  private lateinit var activityMessages: TextView
-  private lateinit var chatScroll: ScrollView
-  private lateinit var thinkingScroll: ScrollView
-  private lateinit var activityScroll: ScrollView
-  private lateinit var tabChat: Button
-  private lateinit var tabThinking: Button
-  private lateinit var tabActivity: Button
-  private var activeTab = "chat"
+  private lateinit var scrollPill: TextView
 
-  // Input & Send
+  // Inline Slots
+  private lateinit var permSlot: LinearLayout
+  private lateinit var typingSlot: LinearLayout
+  private val typingAnims = mutableListOf<ObjectAnimator>()
+
+  // Unified Composer Pill
+  private lateinit var composerCard: LinearLayout
   private lateinit var input: EditText
-  private lateinit var btnSend: Button
-  private lateinit var btnStop: Button
+  private lateinit var btnPalette: TextView
+  private lateinit var btnGitQuick: TextView
+  private lateinit var chipMode: TextView
+  private lateinit var chipModel: TextView
+  private lateinit var btnSend: TextView
 
-  // Active AI message bubble tracking for live streaming
-  private var activeAiBubbleView: View? = null
+  // Session & Streaming State
+  private lateinit var currentSession: StoredAcpSession
+  private var needsContextSeed = false
+
+  private var activeAiItem: ChatItem? = null
   private var activeAiTextView: TextView? = null
-  private val activeAiBuffer = StringBuilder()
+
+  private var activeThoughtItem: ChatItem? = null
+  private var activeThoughtView: View? = null
+
+  private val toolViewsById = mutableMapOf<String, Pair<ChatItem, View>>()
 
   private var connected = false
+  private var connecting = false
   private var working = false
-  private var suppressSpinner = false
-  private var streamMode = ""
+  private var pinnedBottom = true
+  private var progScroll = false
+  private var lastScrollY = 0
+
   private var modelChoices: List<AcpChoice> = emptyList()
   private var modeChoices: List<AcpChoice> = emptyList()
+  private var selectedModelId: String? = null
+  private var selectedModeId: String? = null
   private var usedTokens: Long? = null
   private var contextSize: Long? = null
-  private var permissionDialog: AlertDialog? = null
+
   private var permissionResolver: ((JSONObject) -> Unit)? = null
   private var currentGitInfo: GitRepoInfo? = null
 
@@ -111,53 +136,67 @@ class AcpActivity : AppCompatActivity() {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_acp)
 
+    bindViews()
+    initConnectionFields()
+    initSession()
+    setupScrollAndTyping()
+    setupComposerAndHeader()
+    setupGitRepoFeatures()
+    refreshGitInfo()
+    refreshUi()
+
+    // Auto-connect smoothly when opening a local Debian workspace that is already ready
+    if (local.isChecked && Debian.probeOk(this) && Debian.agyReady(this)) {
+      connectionPanel.visibility = View.GONE
+      connect(resumeId = currentSession.acpSessionId)
+    }
+  }
+
+  private fun bindViews() {
+    btnBack = findViewById(R.id.btn_back)
+    tvHeaderTitle = findViewById(R.id.tv_header_title)
     status = findViewById(R.id.status)
+    tvSpend = findViewById(R.id.tv_spend)
+    btnSessions = findViewById(R.id.btn_sessions)
+    btnConnectionSettings = findViewById(R.id.btn_connection_settings)
+
+    connectionPanel = findViewById(R.id.connection_panel)
     host = findViewById(R.id.host)
     port = findViewById(R.id.port)
     apiKey = findViewById(R.id.apikey)
     cwd = findViewById(R.id.cwd)
     local = findViewById(R.id.local_debian)
-    modelSpinner = findViewById(R.id.model)
-    modeSpinner = findViewById(R.id.mode)
     btnConnect = findViewById(R.id.btn_connect)
-    btnConnectionSettings = findViewById(R.id.btn_connection_settings)
-    connectionPanel = findViewById(R.id.connection_panel)
+    btnSetup = findViewById(R.id.btn_setup)
 
-    // Git Repo Bar
     gitRepoBar = findViewById(R.id.git_repo_bar)
     tvRepoName = findViewById(R.id.tv_repo_name)
     tvGitBranch = findViewById(R.id.tv_git_branch)
     tvGitStatus = findViewById(R.id.tv_git_status)
     btnGitTools = findViewById(R.id.btn_git_tools)
 
-    btnConnectionSettings.setOnClickListener {
-      connectionPanel.visibility = if (connectionPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-      refreshUi()
-    }
-
-    btnNew = findViewById(R.id.btn_new)
-    btnSetup = findViewById(R.id.btn_setup)
-    btnClear = findViewById(R.id.btn_clear)
-
+    chatScroll = findViewById(R.id.chat_scroll)
+    emptyHero = findViewById(R.id.empty_hero)
+    heroTitle = findViewById(R.id.hero_title)
+    heroSub = findViewById(R.id.hero_sub)
+    suggestBox = findViewById(R.id.suggest_box)
     chatContainer = findViewById(R.id.chat_container)
     messages = findViewById(R.id.messages)
-    thoughts = findViewById(R.id.thoughts)
-    activityMessages = findViewById(R.id.activity_messages)
-    chatScroll = findViewById(R.id.chat_scroll)
-    thinkingScroll = findViewById(R.id.thinking_scroll)
-    activityScroll = findViewById(R.id.activity_scroll)
-    tabChat = findViewById(R.id.tab_chat)
-    tabThinking = findViewById(R.id.tab_thinking)
-    tabActivity = findViewById(R.id.tab_activity)
-    tabChat.setOnClickListener { showTab("chat") }
-    tabThinking.setOnClickListener { showTab("thinking") }
-    tabActivity.setOnClickListener { showTab("activity") }
-    showTab("chat")
+    scrollPill = findViewById(R.id.scroll_pill)
 
+    permSlot = findViewById(R.id.perm_slot)
+    typingSlot = findViewById(R.id.typing_slot)
+
+    composerCard = findViewById(R.id.composer_card)
     input = findViewById(R.id.input)
+    btnPalette = findViewById(R.id.btn_palette)
+    btnGitQuick = findViewById(R.id.btn_git_quick)
+    chipMode = findViewById(R.id.chip_mode)
+    chipModel = findViewById(R.id.chip_model)
     btnSend = findViewById(R.id.btn_send)
-    btnStop = findViewById(R.id.btn_stop)
+  }
 
+  private fun initConnectionFields() {
     host.setText(prefs.getString("host", "127.0.0.1"))
     port.setText(prefs.getString("port", "8765"))
     apiKey.setText(prefs.getString("api_key", ""))
@@ -172,73 +211,363 @@ class AcpActivity : AppCompatActivity() {
       refreshUi()
     }
 
-    btnConnect.setOnClickListener { if (connected) disconnect() else connect() }
-    btnNew.setOnClickListener {
-      if (!connected) { connect(); return@setOnClickListener }
-      disconnect()
-      connect()
+    btnConnect.setOnClickListener {
+      if (connected) disconnect() else connect(resumeId = currentSession.acpSessionId)
     }
     btnSetup.setOnClickListener { showSetup(null) }
-    btnClear.setOnClickListener {
-      chatLog.setLength(0)
-      thinkingLog.setLength(0)
-      activityLog.setLength(0)
-      streamMode = ""
-      chatContainer.removeAllViews()
-      finalizeAiBubble()
-      flush()
+  }
+
+  private fun initSession() {
+    val activeCwd = cwd.text.toString().trim()
+    val requestedId = intent.getStringExtra("session_id")
+    val loaded = if (!requestedId.isNullOrBlank()) {
+      AcpSessionStore.load(this, requestedId)
+    } else {
+      AcpSessionStore.latestForCwd(this, activeCwd)
+    }
+    currentSession = loaded ?: StoredAcpSession(cwd = activeCwd)
+    selectedModelId = currentSession.model
+    selectedModeId = currentSession.mode
+    usedTokens = currentSession.usedTokens
+    contextSize = currentSession.contextSize
+    needsContextSeed = currentSession.items.isNotEmpty()
+    renderStoredSession()
+  }
+
+  private fun renderStoredSession() {
+    chatContainer.removeAllViews()
+    toolViewsById.clear()
+    activeAiItem = null
+    activeAiTextView = null
+    activeThoughtItem = null
+    activeThoughtView = null
+
+    for (item in currentSession.items) {
+      when (item.kind) {
+        ChatItemKind.USER -> addUserBubbleView(item)
+        ChatItemKind.AI -> addCompletedAiBubbleView(item)
+        ChatItemKind.THOUGHT -> addThoughtBoxView(item, streaming = false)
+        ChatItemKind.TOOL -> {
+          val v = addToolCardView(item)
+          toolViewsById[item.id] = item to v
+        }
+        ChatItemKind.PLAN -> addPlanCardView(item)
+        ChatItemKind.SYSTEM -> addSystemNoteView(item)
+      }
     }
 
-    btnSend.setOnClickListener {
-      val text = input.text.toString().trim()
-      if (text.isEmpty() || !connected || working) return@setOnClickListener
-      input.text.clear()
-      addUserMessageBubble(text)
-      working = true
-      refreshUi()
-      lifecycleScope.launch(Dispatchers.IO) {
-        try {
-          engine.prompt(text)
-        } catch (e: Exception) {
-          runOnUiThread {
-            appendLine("[error] ${e.message}")
-            finalizeAiBubble()
-            working = false
-            refreshUi()
+    tvHeaderTitle.text = currentSession.title
+    syncEmptyHero()
+    syncSpendPill()
+    if (currentSession.items.isNotEmpty()) {
+      pinnedBottom = true
+      scrollToEnd(immediate = true)
+    }
+  }
+
+  private fun setupScrollAndTyping() {
+    // Track manual vs programmatic scrolling + ↓ latest pill
+    chatScroll.viewTreeObserver.addOnScrollChangedListener {
+      val prev = lastScrollY
+      val y = chatScroll.scrollY
+      lastScrollY = y
+      if (progScroll) return@addOnScrollChangedListener
+      pinnedBottom = if (y < prev - 8) false else isAtBottom()
+      syncScrollPill()
+    }
+
+    // Re-anchor to bottom when soft keyboard (adjustResize) shrinks the viewport
+    chatScroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+      if ((bottom - top) != (oldBottom - oldTop) && pinnedBottom && !isFinishing && !isDestroyed) {
+        chatScroll.post { scrollToEnd(immediate = true) }
+      }
+    }
+
+    chatScroll.setOnTouchListener { _, ev ->
+      if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+        progScroll = false
+      }
+      false
+    }
+
+    scrollPill.setOnClickListener {
+      AppSheet.haptic(it)
+      pinnedBottom = true
+      syncScrollPill()
+      scrollToEnd(immediate = false)
+    }
+    AppSheet.attachPress(scrollPill)
+
+    buildTypingDots()
+  }
+
+  private fun buildTypingDots() {
+    typingSlot.removeAllViews()
+    val dotSize = AppSheet.dp(this, 6)
+    val accentColor = getColor(R.color.primary)
+    for (i in 0 until 3) {
+      val dot = View(this).apply {
+        background = GradientDrawable().apply {
+          shape = GradientDrawable.OVAL
+          setColor(accentColor)
+        }
+      }
+      typingSlot.addView(dot, LinearLayout.LayoutParams(dotSize, dotSize).apply {
+        marginEnd = AppSheet.dp(this@AcpActivity, 5)
+      })
+    }
+    val label = TextView(this).apply {
+      text = "thinking…"
+      textSize = 11f
+      setTextColor(getColor(R.color.text_secondary))
+      setPadding(AppSheet.dp(this@AcpActivity, 4), 0, 0, 0)
+    }
+    typingSlot.addView(label)
+  }
+
+  private fun syncTyping(labelText: String? = null) {
+    if (labelText != null && typingSlot.childCount >= 4) {
+      (typingSlot.getChildAt(3) as? TextView)?.text = labelText
+    }
+    val show = working
+    val vis = if (show) View.VISIBLE else View.GONE
+    if (typingSlot.visibility != vis) {
+      typingSlot.visibility = vis
+      if (show) {
+        typingAnims.forEach { it.cancel() }
+        typingAnims.clear()
+        for (i in 0 until 3) {
+          val dot = typingSlot.getChildAt(i) ?: continue
+          val bob = ObjectAnimator.ofFloat(dot, "translationY", 0f, -AppSheet.dp(this, 4).toFloat(), 0f).apply {
+            duration = 650L
+            startDelay = (i * 140).toLong()
+            repeatCount = ValueAnimator.INFINITE
+            start()
           }
+          typingAnims.add(bob)
+        }
+      } else {
+        typingAnims.forEach { it.cancel() }
+        typingAnims.clear()
+        for (i in 0 until 3) {
+          typingSlot.getChildAt(i)?.translationY = 0f
         }
       }
     }
+  }
 
-    btnStop.setOnClickListener {
-      resolvePermission(cancelledOutcome())
-      engine.cancel()
-      working = false
-      finalizeAiBubble()
-      appendLine("[cancelled]")
+  private fun setupComposerAndHeader() {
+    btnBack.setOnClickListener {
+      AppSheet.haptic(it)
+      finish()
+    }
+    AppSheet.attachPress(btnBack)
+
+    btnSessions.setOnClickListener {
+      AppSheet.haptic(it)
+      showSessionsSheet()
+    }
+    AppSheet.attachPress(btnSessions)
+
+    btnConnectionSettings.setOnClickListener {
+      AppSheet.haptic(it)
+      connectionPanel.visibility = if (connectionPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
       refreshUi()
     }
+    AppSheet.attachPress(btnConnectionSettings)
 
-    modelSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-      override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-        if (suppressSpinner || !connected) return
-        val choice = modelChoices.getOrNull(position) ?: return
-        applyOption(modelConfigId(), choice.value)
-      }
-      override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+    tvSpend.setOnClickListener {
+      AppSheet.haptic(it)
+      showContextSheet()
     }
-    modeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-      override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-        if (suppressSpinner || !connected) return
-        val choice = modeChoices.getOrNull(position) ?: return
-        applyOption(modeConfigId(), choice.value)
+    AppSheet.attachPress(tvSpend)
+
+    btnPalette.setOnClickListener {
+      AppSheet.haptic(it)
+      showCommandPalette()
+    }
+    AppSheet.attachPress(btnPalette)
+
+    btnGitQuick.setOnClickListener {
+      AppSheet.haptic(it)
+      showGitToolsDialog("status")
+    }
+    AppSheet.attachPress(btnGitQuick)
+
+    chipMode.setOnClickListener {
+      AppSheet.haptic(it)
+      showModeSheet()
+    }
+    AppSheet.attachPress(chipMode)
+
+    chipModel.setOnClickListener {
+      AppSheet.haptic(it)
+      showModelSheet()
+    }
+    AppSheet.attachPress(chipModel)
+
+    btnSend.setOnClickListener {
+      AppSheet.haptic(it)
+      if (working) {
+        stopCurrentRun()
+      } else {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) return@setOnClickListener
+        if (!connected) {
+          Toast.makeText(this, "Connect to agent first", Toast.LENGTH_SHORT).show()
+          connectionPanel.visibility = View.VISIBLE
+          return@setOnClickListener
+        }
+        input.text.clear()
+        dispatchPrompt(text)
       }
-      override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+    }
+    AppSheet.attachPress(btnSend)
+
+    buildEmptyHeroSuggestions()
+  }
+
+  private fun buildEmptyHeroSuggestions() {
+    val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    val part = when {
+      h < 5 -> "evening"
+      h < 12 -> "morning"
+      h < 18 -> "afternoon"
+      else -> "evening"
+    }
+    heroTitle.text = "Good $part"
+
+    suggestBox.removeAllViews()
+    val suggestions = listOf(
+      "⚡ Review uncommitted git diff" to "Review all uncommitted changes in git diff, highlight potential bugs, and suggest improvements.",
+      "🤖 Explain repository architecture" to "Explain the architecture and directory structure of this repository, key modules, and build setup.",
+      "🚀 Stage, commit & push changes" to "Review modified files, write a clear Conventional Commit message, commit the changes, and push to origin.",
+      "🧪 Run tests & fix issues" to "Run the project checks or test suite, inspect any failures, and help resolve them."
+    )
+    for ((label, prompt) in suggestions) {
+      val pill = TextView(this).apply {
+        text = label
+        textSize = 13f
+        setTextColor(getColor(R.color.on_background))
+        setBackgroundResource(R.drawable.bg_suggest)
+        val hp = AppSheet.dp(this@AcpActivity, 16)
+        val vp = AppSheet.dp(this@AcpActivity, 9)
+        setPadding(hp, vp, hp, vp)
+        isClickable = true
+        isFocusable = true
+        setOnClickListener {
+          AppSheet.haptic(it)
+          if (connected && !working) {
+            dispatchPrompt(prompt)
+          } else {
+            setPromptOrSend(prompt)
+          }
+        }
+      }
+      AppSheet.attachPress(pill)
+      suggestBox.addView(pill, LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+      ).apply { bottomMargin = AppSheet.dp(this@AcpActivity, 8) })
+    }
+  }
+
+  private fun syncEmptyHero() {
+    val isEmpty = currentSession.items.isEmpty()
+    emptyHero.visibility = if (isEmpty) View.VISIBLE else View.GONE
+    if (isEmpty) {
+      val repo = currentGitInfo?.githubSlug ?: currentGitInfo?.repoName ?: File(cwd.text.toString().trim()).name.ifBlank { "workspace" }
+      heroSub.text = "How can I help with $repo today?"
+    }
+    syncScrollPill()
+  }
+
+  private fun syncScrollPill() {
+    val show = currentSession.items.isNotEmpty() && !pinnedBottom && !isAtBottom()
+    scrollPill.visibility = if (show) View.VISIBLE else View.GONE
+  }
+
+  private fun isAtBottom(): Boolean {
+    val child = chatScroll.getChildAt(0) ?: return true
+    val diff = child.bottom - (chatScroll.height + chatScroll.scrollY)
+    return diff <= AppSheet.dp(this, 36)
+  }
+
+  private fun scrollToEnd(immediate: Boolean = false) {
+    chatScroll.post {
+      val child = chatScroll.getChildAt(0) ?: return@post
+      val targetY = maxOf(0, child.bottom - chatScroll.height)
+      progScroll = true
+      if (immediate) {
+        chatScroll.scrollTo(0, targetY)
+      } else {
+        chatScroll.smoothScrollTo(0, targetY)
+      }
+      lastScrollY = targetY
+      chatScroll.postDelayed({ progScroll = false }, 220)
+    }
+  }
+
+  private fun dispatchPrompt(text: String) {
+    if (currentSession.items.none { it.kind == ChatItemKind.USER } && currentSession.title == "New chat") {
+      currentSession.title = AcpSessionStore.deriveTitle(text)
+      tvHeaderTitle.text = currentSession.title
     }
 
-    setupGitRepoFeatures()
-    refreshGitInfo()
+    val userItem = ChatItem(kind = ChatItemKind.USER, text = text)
+    currentSession.items.add(userItem)
+    addUserBubbleView(userItem)
+    syncEmptyHero()
+    AcpSessionStore.save(this, currentSession)
+
+    pinnedBottom = true
+    scrollToEnd(immediate = false)
+
+    val outboundPrompt = if (needsContextSeed) {
+      needsContextSeed = false
+      val ctx = AcpSessionStore.buildResumeContext(currentSession.items.dropLast(1))
+      if (ctx != null) "$ctx\n\nUser: $text" else text
+    } else {
+      text
+    }
+
+    working = true
+    syncTyping("thinking…")
     refreshUi()
+
+    lifecycleScope.launch(Dispatchers.IO) {
+      try {
+        engine.prompt(outboundPrompt)
+      } catch (e: Exception) {
+        runOnUiThread {
+          appendLine("[error] ${e.message}")
+          finalizeActiveTurn()
+          working = false
+          syncTyping()
+          refreshUi()
+        }
+      }
+    }
+  }
+
+  private fun stopCurrentRun() {
+    resolvePermission(cancelledOutcome())
+    engine.cancel()
+    working = false
+    finalizeActiveTurn()
+    appendLine("[cancelled]")
+    val note = ChatItem(kind = ChatItemKind.SYSTEM, text = "Stopped")
+    currentSession.items.add(note)
+    addSystemNoteView(note)
+    AcpSessionStore.save(this, currentSession)
+    syncTyping()
+    refreshUi()
+  }
+
+  override fun onPause() {
+    if (::currentSession.isInitialized) {
+      AcpSessionStore.save(this, currentSession)
+    }
+    super.onPause()
   }
 
   override fun onResume() {
@@ -247,25 +576,597 @@ class AcpActivity : AppCompatActivity() {
   }
 
   override fun onDestroy() {
+    typingAnims.forEach { it.cancel() }
+    typingAnims.clear()
     resolvePermission(cancelledOutcome())
     engine.close()
     super.onDestroy()
   }
 
-  private fun setupGitRepoFeatures() {
-    btnGitTools.setOnClickListener { showGitToolsDialog("status") }
-    gitRepoBar.setOnClickListener { showGitToolsDialog("status") }
+  // ------------------------------------------------------------------ Chat Bubble Renderers
 
-    // Quick Action Chips
-    findViewById<View>(R.id.chip_git_status)?.setOnClickListener {
-      runDirectGitCommand("status --short")
+  /**
+   * User command box on the right in a yellow box.
+   */
+  private fun addUserBubbleView(item: ChatItem) {
+    val view = layoutInflater.inflate(R.layout.item_chat_user, chatContainer, false)
+    val tvText = view.findViewById<TextView>(R.id.tv_user_text)
+    val tvTime = view.findViewById<TextView>(R.id.tv_user_time)
+
+    tvText.text = item.text
+    tvTime.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(item.timestamp))
+
+    chatContainer.addView(view)
+  }
+
+  /**
+   * Completed AI response box on the left in a blue box.
+   */
+  private fun addCompletedAiBubbleView(item: ChatItem) {
+    val view = layoutInflater.inflate(R.layout.item_chat_ai, chatContainer, false)
+    val tvText = view.findViewById<TextView>(R.id.tv_ai_text)
+    val tvModel = view.findViewById<TextView>(R.id.tv_ai_model)
+    val btnCopy = view.findViewById<TextView>(R.id.btn_ai_copy)
+
+    if (!item.model.isNullOrBlank()) {
+      tvModel.text = "· ${item.model}"
     }
-    findViewById<View>(R.id.chip_git_diff)?.setOnClickListener {
+
+    btnCopy.setOnClickListener {
+      val cm = getSystemService(ClipboardManager::class.java)
+      cm.setPrimaryClip(ClipData.newPlainText("AI response", item.text))
+      Toast.makeText(this, "Copied response", Toast.LENGTH_SHORT).show()
+    }
+
+    try {
+      tvText.text = Markdown.toSpan(item.text)
+      tvText.movementMethod = LinkMovementMethod.getInstance()
+    } catch (_: Exception) {
+      tvText.text = item.text
+    }
+    chatContainer.addView(view)
+  }
+
+  private fun appendAiText(chunk: String) {
+    if (chunk.isEmpty()) return
+    // Once answer text begins, settle any open streaming thought preview
+    finalizeThoughtBox()
+    syncTyping("responding…")
+
+    if (activeAiItem == null) {
+      val modelName = modelChoices.firstOrNull { it.value == selectedModelId }?.name
+        ?: selectedModelId
+        ?: engine.session?.currentModel
+      val item = ChatItem(kind = ChatItemKind.AI, text = chunk, model = modelName)
+      currentSession.items.add(item)
+
+      val view = layoutInflater.inflate(R.layout.item_chat_ai, chatContainer, false)
+      val tvText = view.findViewById<TextView>(R.id.tv_ai_text)
+      val tvModel = view.findViewById<TextView>(R.id.tv_ai_model)
+      val btnCopy = view.findViewById<TextView>(R.id.btn_ai_copy)
+
+      if (!modelName.isNullOrBlank()) tvModel.text = "· $modelName"
+      btnCopy.setOnClickListener {
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("AI response", item.text))
+        Toast.makeText(this, "Copied response", Toast.LENGTH_SHORT).show()
+      }
+
+      tvText.text = item.text
+      chatContainer.addView(view)
+      activeAiItem = item
+      activeAiTextView = tvText
+    } else {
+      activeAiItem?.let {
+        it.text += chunk
+        activeAiTextView?.text = it.text
+      }
+    }
+
+    syncEmptyHero()
+    if (pinnedBottom) scrollToEnd(immediate = false)
+  }
+
+  private fun finalizeAiBubble() {
+    val item = activeAiItem
+    val tv = activeAiTextView
+    if (item != null && tv != null && item.text.isNotEmpty()) {
+      try {
+        tv.text = Markdown.toSpan(item.text)
+        tv.movementMethod = LinkMovementMethod.getInstance()
+      } catch (_: Exception) {
+        tv.text = item.text
+      }
+    }
+    activeAiItem = null
+    activeAiTextView = null
+  }
+
+  // ------------------------------------------------------------------ Thinking Box (Click to Expand)
+
+  private fun appendThoughtChunk(chunk: String) {
+    if (chunk.isEmpty()) return
+    syncTyping("thinking…")
+
+    if (activeThoughtItem == null) {
+      val item = ChatItem(kind = ChatItemKind.THOUGHT, text = chunk, expanded = false)
+      currentSession.items.add(item)
+      val view = addThoughtBoxView(item, streaming = true)
+      activeThoughtItem = item
+      activeThoughtView = view
+    } else {
+      activeThoughtItem?.let { item ->
+        item.text += chunk
+        activeThoughtView?.let { v -> bindThoughtBoxState(v, item, streaming = true) }
+      }
+    }
+
+    syncEmptyHero()
+    if (pinnedBottom) scrollToEnd(immediate = false)
+  }
+
+  private fun addThoughtBoxView(item: ChatItem, streaming: Boolean): View {
+    val view = layoutInflater.inflate(R.layout.item_chat_thought, chatContainer, false)
+    val card = view.findViewById<LinearLayout>(R.id.thought_card)
+    bindThoughtBoxState(view, item, streaming)
+
+    card.setOnClickListener {
+      AppSheet.haptic(it)
+      item.expanded = !item.expanded
+      val stillStreaming = (item == activeThoughtItem) && working
+      bindThoughtBoxState(view, item, streaming = stillStreaming)
+      AcpSessionStore.save(this, currentSession)
+    }
+
+    chatContainer.addView(view)
+    return view
+  }
+
+  private fun bindThoughtBoxState(view: View, item: ChatItem, streaming: Boolean) {
+    val tvLabel = view.findViewById<TextView>(R.id.tv_thought_label)
+    val tvChevron = view.findViewById<TextView>(R.id.tv_thought_chevron)
+    val tvPreview = view.findViewById<TextView>(R.id.tv_thought_preview)
+    val tvBody = view.findViewById<TextView>(R.id.tv_thought_body)
+
+    tvLabel.text = if (streaming) "THINKING…" else "THINKING"
+    tvChevron.text = if (item.expanded) "▾" else "▸"
+
+    if (item.expanded) {
+      tvPreview.visibility = View.GONE
+      tvBody.visibility = View.VISIBLE
+      val bodyText = item.text.trim().ifEmpty { "…" }
+      tvBody.text = if (streaming) "$bodyText▍" else bodyText
+    } else {
+      tvBody.visibility = View.GONE
+      if (streaming) {
+        tvPreview.visibility = View.VISIBLE
+        val win = item.text.trim().takeLast(240)
+        tvPreview.text = if (win.isEmpty()) "…" else "$win▍"
+      } else {
+        tvPreview.visibility = View.GONE
+      }
+    }
+  }
+
+  private fun finalizeThoughtBox() {
+    val item = activeThoughtItem
+    val view = activeThoughtView
+    if (item != null && view != null) {
+      bindThoughtBoxState(view, item, streaming = false)
+    }
+    activeThoughtItem = null
+    activeThoughtView = null
+  }
+
+  private fun finalizeActiveTurn() {
+    finalizeThoughtBox()
+    finalizeAiBubble()
+    AcpSessionStore.save(this, currentSession)
+  }
+
+  // ------------------------------------------------------------------ Expandable Tool & Plan Cards
+
+  private fun addToolCardView(item: ChatItem): View {
+    val view = layoutInflater.inflate(R.layout.item_chat_tool, chatContainer, false)
+    bindToolCard(view, item)
+    view.findViewById<LinearLayout>(R.id.tool_bubble_box).setOnClickListener {
+      if (item.detail.isNullOrBlank()) return@setOnClickListener
+      AppSheet.haptic(it)
+      item.expanded = !item.expanded
+      bindToolCard(view, item)
+      AcpSessionStore.save(this, currentSession)
+    }
+    chatContainer.addView(view)
+    return view
+  }
+
+  private fun bindToolCard(view: View, item: ChatItem) {
+    val disc = view.findViewById<TextView>(R.id.tv_tool_disc)
+    val tvTitle = view.findViewById<TextView>(R.id.tv_tool_title)
+    val tvSub = view.findViewById<TextView>(R.id.tv_tool_subtitle)
+    val chev = view.findViewById<TextView>(R.id.tv_tool_chevron)
+    val tvDetail = view.findViewById<TextView>(R.id.tv_tool_detail)
+
+    val kind = item.toolKind.orEmpty().lowercase(Locale.ROOT)
+    val titleLower = item.title.orEmpty().lowercase(Locale.ROOT)
+    disc.text = when {
+      titleLower.contains("git") -> "⎇"
+      kind.contains("bash") || kind.contains("terminal") || kind.contains("exec") -> "$"
+      kind.contains("edit") || kind.contains("write") -> "✎"
+      kind.contains("read") || kind.contains("search") || kind.contains("grep") -> "⌕"
+      else -> "⚙"
+    }
+
+    tvTitle.text = item.title?.ifBlank { kind.ifBlank { "Tool" } } ?: "Tool"
+    val st = item.status?.lowercase(Locale.ROOT).orEmpty()
+    val statusWord = when {
+      st == "error" || st == "failed" -> "error"
+      st == "completed" || st == "done" -> "done"
+      st.isNotBlank() -> "$st…"
+      else -> "done"
+    }
+    tvSub.text = if (kind.isNotBlank()) "$kind · $statusWord" else statusWord
+
+    if (!item.detail.isNullOrBlank()) {
+      chev.visibility = View.VISIBLE
+      chev.text = if (item.expanded) "▾" else "▸"
+      tvDetail.text = item.detail
+      tvDetail.visibility = if (item.expanded) View.VISIBLE else View.GONE
+    } else {
+      chev.visibility = View.GONE
+      tvDetail.visibility = View.GONE
+    }
+  }
+
+  private fun addPlanCardView(item: ChatItem) {
+    val view = addToolCardView(item)
+    view.findViewById<TextView>(R.id.tv_tool_disc).text = "☰"
+  }
+
+  private fun addSystemNoteView(item: ChatItem) {
+    val tv = TextView(this).apply {
+      text = item.text
+      textSize = 11f
+      gravity = Gravity.CENTER
+      setTextColor(getColor(R.color.text_tertiary))
+      setPadding(0, AppSheet.dp(this@AcpActivity, 6), 0, AppSheet.dp(this@AcpActivity, 6))
+    }
+    chatContainer.addView(tv)
+  }
+
+  // ------------------------------------------------------------------ Sessions & Command Palette Sheets
+
+  private fun showSessionsSheet() {
+    val sheet = AppSheet.show(this, "Sessions", "Switch, resume, or start a fresh chat") ?: return
+
+    sheet.row("＋", "New chat", "start fresh — previous chats stay saved", getColor(R.color.primary)) {
+      sheet.dismiss()
+      startNewChat()
+    }
+
+    val allSessions = AcpSessionStore.list(this)
+    val currentCwd = cwd.text.toString().trim()
+    val sorted = allSessions.sortedWith(
+      compareByDescending<StoredAcpSession> { it.cwd == currentCwd }
+        .thenByDescending { it.updatedAt }
+    )
+
+    if (sorted.isEmpty()) {
+      sheet.msg("No saved chats yet.")
+    } else {
+      for (s in sorted) {
+        val isCurrent = s.id == currentSession.id
+        val isBusy = isCurrent && working
+        val folderName = File(s.cwd).name.ifBlank { s.cwd }
+        val timeAgo = AcpSessionStore.relativeTime(s.updatedAt)
+        val sub = buildString {
+          if (isBusy) append("RUNNING NOW · ")
+          append(timeAgo)
+          append(" · ${s.items.size} msgs")
+          if (s.cwd != currentCwd) append(" · $folderName")
+        }
+        val rowColor = if (isBusy) getColor(R.color.git_clean_green) else getColor(R.color.primary)
+
+        val rowView = LinearLayout(this).apply {
+          orientation = LinearLayout.HORIZONTAL
+          gravity = Gravity.CENTER_VERTICAL
+          val p = AppSheet.dp(this@AcpActivity, 12)
+          setPadding(p, AppSheet.dp(this@AcpActivity, 10), p, AppSheet.dp(this@AcpActivity, 10))
+          background = GradientDrawable().apply {
+            setColor(if (isCurrent) getColor(R.color.primary_container) else getColor(R.color.surface))
+            cornerRadius = AppSheet.dp(this@AcpActivity, 14).toFloat()
+            setStroke(AppSheet.dp(this@AcpActivity, 1), if (isCurrent) rowColor else getColor(R.color.card_stroke))
+          }
+          isClickable = true
+          isFocusable = true
+          setOnClickListener {
+            AppSheet.haptic(it)
+            sheet.dismiss()
+            if (!isCurrent) switchToStoredSession(s)
+          }
+          setOnLongClickListener {
+            AppSheet.haptic(it)
+            showSessionActionsSheet(sheet, s)
+            true
+          }
+        }
+        AppSheet.attachPress(rowView)
+
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tvT = TextView(this).apply {
+          text = (if (isCurrent) "● " else "") + s.title
+          textSize = 14f
+          setTypeface(typeface, Typeface.BOLD)
+          setTextColor(getColor(R.color.on_background))
+          maxLines = 1
+        }
+        val tvS = TextView(this).apply {
+          text = sub
+          textSize = 11f
+          setTextColor(if (isBusy) getColor(R.color.git_clean_green) else getColor(R.color.text_secondary))
+          maxLines = 1
+        }
+        col.addView(tvT)
+        col.addView(tvS)
+        rowView.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val more = TextView(this).apply {
+          text = "⋯"
+          textSize = 16f
+          setTextColor(getColor(R.color.text_secondary))
+          setPadding(AppSheet.dp(this@AcpActivity, 10), AppSheet.dp(this@AcpActivity, 4), AppSheet.dp(this@AcpActivity, 6), AppSheet.dp(this@AcpActivity, 4))
+          setOnClickListener {
+            AppSheet.haptic(it)
+            showSessionActionsSheet(sheet, s)
+          }
+        }
+        rowView.addView(more)
+
+        sheet.addView(rowView.apply {
+          layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+          ).apply { bottomMargin = AppSheet.dp(this@AcpActivity, 8) }
+        })
+      }
+    }
+
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showSessionActionsSheet(parentSheet: AppSheet, s: StoredAcpSession) {
+    val acts = AppSheet.show(this, s.title, "Session actions") ?: return
+    acts.row("▸", "Open", "load this conversation", getColor(R.color.primary)) {
+      acts.dismiss()
+      parentSheet.dismiss()
+      switchToStoredSession(s)
+    }
+    acts.row("✎", "Rename", "give this chat a custom name", getColor(R.color.primary)) {
+      acts.dismiss()
+      val renameSheet = AppSheet.show(this, "Rename chat") ?: return@row
+      val et = renameSheet.input("Chat title", s.title)
+      renameSheet.pill("Save", AppSheet.PRIMARY, autoDismiss = false) {
+        val newTitle = et.text.toString().trim()
+        if (newTitle.isNotEmpty()) {
+          AcpSessionStore.rename(this, s.id, newTitle)
+          if (s.id == currentSession.id) {
+            currentSession.title = newTitle
+            tvHeaderTitle.text = newTitle
+          }
+          renameSheet.dismiss()
+          parentSheet.dismiss()
+          showSessionsSheet()
+        }
+      }
+      renameSheet.pill("Cancel", AppSheet.QUIET)
+    }
+    acts.row("✕", "Delete", "removes this chat transcript", getColor(R.color.error)) {
+      acts.dismiss()
+      val confirm = AppSheet.show(this, "Delete session?", s.title) ?: return@row
+      confirm.pill("Delete", AppSheet.DANGER) {
+        AcpSessionStore.delete(this, s.id)
+        if (s.id == currentSession.id) {
+          startNewChat()
+        }
+        parentSheet.dismiss()
+      }
+      confirm.pill("Cancel", AppSheet.QUIET)
+    }
+    acts.pill("Cancel", AppSheet.QUIET)
+  }
+
+  private fun startNewChat() {
+    if (working) stopCurrentRun()
+    AcpSessionStore.save(this, currentSession)
+
+    val activeCwd = cwd.text.toString().trim()
+    currentSession = StoredAcpSession(
+      cwd = activeCwd,
+      model = selectedModelId,
+      mode = selectedModeId
+    )
+    needsContextSeed = false
+    usedTokens = null
+    contextSize = null
+    renderStoredSession()
+    AcpSessionStore.save(this, currentSession)
+
+    if (connected) {
+      lifecycleScope.launch {
+        runCatching { engine.switchSession(activeCwd, null) }
+          .onSuccess { session ->
+            currentSession.acpSessionId = session.id
+            AcpSessionStore.save(this@AcpActivity, currentSession)
+            refreshUi()
+          }
+      }
+    }
+  }
+
+  private fun switchToStoredSession(target: StoredAcpSession) {
+    if (working) stopCurrentRun()
+    AcpSessionStore.save(this, currentSession)
+
+    val reloaded = AcpSessionStore.load(this, target.id) ?: target
+    currentSession = reloaded
+    selectedModelId = reloaded.model ?: selectedModelId
+    selectedModeId = reloaded.mode ?: selectedModeId
+    usedTokens = reloaded.usedTokens
+    contextSize = reloaded.contextSize
+    needsContextSeed = reloaded.items.isNotEmpty()
+
+    if (reloaded.cwd.isNotBlank() && reloaded.cwd != cwd.text.toString().trim()) {
+      cwd.setText(reloaded.cwd)
+      refreshGitInfo()
+    }
+    renderStoredSession()
+
+    if (connected) {
+      lifecycleScope.launch {
+        runCatching { engine.switchSession(cwd.text.toString().trim(), reloaded.acpSessionId) }
+          .onSuccess { session ->
+            if (session.id == reloaded.acpSessionId) {
+              needsContextSeed = false
+            }
+            currentSession.acpSessionId = session.id
+            AcpSessionStore.save(this@AcpActivity, currentSession)
+            refreshUi()
+          }
+      }
+    }
+  }
+
+  private fun showCommandPalette() {
+    val sheet = AppSheet.show(this, "Command palette", "Quick actions & workspace controls") ?: return
+
+    sheet.row("＋", "New chat", "start a fresh conversation", getColor(R.color.primary)) {
+      sheet.dismiss()
+      startNewChat()
+    }
+    sheet.row("≡", "Sessions", "browse or resume saved chats", getColor(R.color.primary)) {
+      sheet.dismiss()
+      showSessionsSheet()
+    }
+    sheet.row("⎇", "Git & GitHub Tools", "diff, commits, branches, Actions CI, terminal", getColor(R.color.primary)) {
+      sheet.dismiss()
       showGitToolsDialog("status")
     }
-    findViewById<View>(R.id.chip_git_log)?.setOnClickListener {
-      showGitToolsDialog("log")
+    sheet.row("◈", "Model", "current: ${chipModel.text}", getColor(R.color.primary)) {
+      sheet.dismiss()
+      showModelSheet()
     }
+    sheet.row("⚡", "Mode", "current: ${chipMode.text}", getColor(R.color.git_clean_green)) {
+      sheet.dismiss()
+      showModeSheet()
+    }
+    sheet.row("⚙", "Connection settings", if (connectionPanel.visibility == View.VISIBLE) "hide panel" else "show host, API key & workspace", getColor(R.color.primary)) {
+      sheet.dismiss()
+      connectionPanel.visibility = if (connectionPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+      refreshUi()
+    }
+    sheet.row("📜", "Activity log", "view connection & protocol diagnostics", getColor(R.color.text_secondary)) {
+      sheet.dismiss()
+      showActivityLogSheet()
+    }
+    sheet.row("🗑", "Clear chat display", "wipe messages in this chat", getColor(R.color.error)) {
+      sheet.dismiss()
+      currentSession.items.clear()
+      currentSession.title = "New chat"
+      AcpSessionStore.save(this, currentSession)
+      renderStoredSession()
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showModelSheet() {
+    val sheet = AppSheet.show(this, "Model", if (connected) "Select active model" else "Connect to load available models") ?: return
+    if (modelChoices.isEmpty()) {
+      sheet.msg("No model options reported yet. Connect to the ACP engine first.")
+    } else {
+      for (choice in modelChoices) {
+        val active = choice.value == selectedModelId
+        sheet.row("◈", choice.name, choice.value, getColor(R.color.primary), active = active) {
+          sheet.dismiss()
+          selectedModelId = choice.value
+          currentSession.model = choice.value
+          AcpSessionStore.save(this, currentSession)
+          if (connected) applyOption(modelConfigId(), choice.value)
+          refreshUi()
+        }
+      }
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showModeSheet() {
+    val sheet = AppSheet.show(this, "Agent mode", "Controls edit and command approval behavior") ?: return
+    if (modeChoices.isEmpty()) {
+      sheet.msg("No mode options reported yet. Connect to the ACP engine first.")
+    } else {
+      for (choice in modeChoices) {
+        val active = choice.value == selectedModeId
+        sheet.row("⚡", choice.name, choice.value, getColor(R.color.git_clean_green), active = active) {
+          sheet.dismiss()
+          selectedModeId = choice.value
+          currentSession.mode = choice.value
+          AcpSessionStore.save(this, currentSession)
+          if (connected) applyOption(modeConfigId(), choice.value)
+          refreshUi()
+        }
+      }
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showContextSheet() {
+    val used = usedTokens ?: 0L
+    val total = contextSize ?: 0L
+    val pct = if (total > 0) ((used * 100.0) / total) else 0.0
+    val msg = buildString {
+      append("Tokens used: ${formatCompact(used)}\n")
+      if (total > 0) append("Context window: ${formatCompact(total)} (${String.format(Locale.US, "%.1f%%", pct)})\n")
+      append("Messages in session: ${currentSession.items.size}\n")
+      append("Workspace: ${cwd.text}")
+    }
+    AppSheet.show(this, "Context & session", currentSession.title)
+      ?.msg(msg)
+      ?.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showActivityLogSheet() {
+    val sheet = AppSheet.show(this, "Activity log", "ACP connection & tool diagnostics") ?: return
+    val tv = TextView(this).apply {
+      text = activityLog.toString().ifBlank { "No activity logged yet." }
+      textSize = 11f
+      typeface = Typeface.MONOSPACE
+      setTextColor(getColor(R.color.on_background))
+      setTextIsSelectable(true)
+      setPadding(AppSheet.dp(this@AcpActivity, 10), AppSheet.dp(this@AcpActivity, 8), AppSheet.dp(this@AcpActivity, 10), AppSheet.dp(this@AcpActivity, 8))
+      setBackgroundResource(R.drawable.bg_git_bar)
+    }
+    sheet.addView(tv)
+    sheet.pill("Copy log", AppSheet.PRIMARY) {
+      val cm = getSystemService(ClipboardManager::class.java)
+      cm.setPrimaryClip(ClipData.newPlainText("ACP activity", activityLog.toString()))
+      Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  // ------------------------------------------------------------------ Git & GitHub Features
+
+  private fun setupGitRepoFeatures() {
+    btnGitTools.setOnClickListener {
+      AppSheet.haptic(it)
+      showGitToolsDialog("status")
+    }
+    gitRepoBar.setOnClickListener {
+      AppSheet.haptic(it)
+      showGitToolsDialog("status")
+    }
+
+    findViewById<View>(R.id.chip_git_status)?.setOnClickListener { runDirectGitCommand("status --short") }
+    findViewById<View>(R.id.chip_git_diff)?.setOnClickListener { showGitToolsDialog("status") }
+    findViewById<View>(R.id.chip_git_log)?.setOnClickListener { showGitToolsDialog("log") }
     findViewById<View>(R.id.chip_review_diff)?.setOnClickListener {
       setPromptOrSend("Please review our uncommitted changes in git diff. Summarize key modifications, point out any bugs or code quality issues, and suggest improvements.")
     }
@@ -278,9 +1179,7 @@ class AcpActivity : AppCompatActivity() {
     findViewById<View>(R.id.chip_git_pull)?.setOnClickListener {
       setPromptOrSend("Please run git pull to synchronize with the remote branch and check if there are any merge conflicts.")
     }
-    findViewById<View>(R.id.chip_actions_ci)?.setOnClickListener {
-      showGitToolsDialog("actions")
-    }
+    findViewById<View>(R.id.chip_actions_ci)?.setOnClickListener { showGitToolsDialog("actions") }
     findViewById<View>(R.id.chip_repo_tour)?.setOnClickListener {
       setPromptOrSend("Please provide an architectural overview of this repository: directory structure, key components, frameworks used, and how to build and test the project.")
     }
@@ -291,7 +1190,7 @@ class AcpActivity : AppCompatActivity() {
     input.setSelection(prompt.length)
     input.requestFocus()
     if (connected && !working) {
-      Toast.makeText(this, "Prompt ready. Tap Send to dispatch to agent.", Toast.LENGTH_SHORT).show()
+      Toast.makeText(this, "Prompt ready — tap ↑ to send", Toast.LENGTH_SHORT).show()
     }
   }
 
@@ -303,8 +1202,8 @@ class AcpActivity : AppCompatActivity() {
     if (!basic.isRepo) {
       tvRepoName.text = "📁 ${basic.repoName}"
       tvGitBranch.text = "no git repo"
-      tvGitStatus.text = "● init/clone"
-      tvGitStatus.setTextColor(getColor(R.color.git_dirty_amber))
+      tvGitStatus.text = "● local"
+      tvGitStatus.setTextColor(getColor(R.color.text_secondary))
       return
     }
 
@@ -329,106 +1228,22 @@ class AcpActivity : AppCompatActivity() {
     val selectedCwd = cwd.text.toString().trim()
     lifecycleScope.launch {
       val res = GitRepoHelper.runGitCommand(this@AcpActivity, selectedCwd, gitArgs)
-      val output = res.second.ifBlank { "(empty output)" }
-      addToolCard("git $gitArgs (exit ${res.first})", output)
+      val output = res.second.ifBlank { "(clean / empty output)" }
+      val toolItem = ChatItem(
+        kind = ChatItemKind.TOOL,
+        title = "git $gitArgs",
+        toolKind = "git",
+        status = if (res.first == 0) "completed" else "error",
+        detail = output,
+        expanded = true
+      )
+      currentSession.items.add(toolItem)
+      addToolCardView(toolItem)
+      syncEmptyHero()
+      AcpSessionStore.save(this@AcpActivity, currentSession)
+      if (pinnedBottom) scrollToEnd(immediate = false)
       refreshGitInfo()
     }
-  }
-
-  /**
-   * Adds the user's command to the chat in a Yellow Box aligned to the right.
-   */
-  private fun addUserMessageBubble(commandText: String) {
-    if (streamMode.isNotEmpty()) chatLog.append("\n")
-    streamMode = ""
-    chatLog.append("You: ").append(commandText).append("\n")
-
-    val view = layoutInflater.inflate(R.layout.item_chat_user, chatContainer, false)
-    val tvText = view.findViewById<TextView>(R.id.tv_user_text)
-    val tvTime = view.findViewById<TextView>(R.id.tv_user_time)
-
-    tvText.text = commandText
-    val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-    tvTime.text = sdf.format(Date())
-
-    chatContainer.addView(view)
-    chatScroll.post { chatScroll.smoothScrollTo(0, chatContainer.bottom) }
-  }
-
-  /**
-   * Appends streaming AI response chunk to the Blue Box aligned to the left.
-   */
-  private fun appendAiText(chunk: String) {
-    if (chunk.isEmpty()) return
-    activeAiBuffer.append(chunk)
-    chatLog.append(chunk)
-
-    if (activeAiTextView == null) {
-      val view = layoutInflater.inflate(R.layout.item_chat_ai, chatContainer, false)
-      val tvText = view.findViewById<TextView>(R.id.tv_ai_text)
-      val tvModel = view.findViewById<TextView>(R.id.tv_ai_model)
-      val btnCopy = view.findViewById<TextView>(R.id.btn_ai_copy)
-
-      val modelName = modelChoices.getOrNull(modelSpinner.selectedItemPosition)?.name
-        ?: engine.session?.currentModel
-      if (!modelName.isNullOrBlank()) {
-        tvModel.text = "· $modelName"
-      }
-
-      btnCopy.setOnClickListener {
-        val cm = getSystemService(ClipboardManager::class.java)
-        cm.setPrimaryClip(ClipData.newPlainText("AI response", tvText.text))
-        Toast.makeText(this, "Copied response to clipboard", Toast.LENGTH_SHORT).show()
-      }
-
-      tvText.text = activeAiBuffer.toString()
-      chatContainer.addView(view)
-      activeAiBubbleView = view
-      activeAiTextView = tvText
-    } else {
-      activeAiTextView?.text = activeAiBuffer.toString()
-    }
-
-    chatScroll.post { chatScroll.smoothScrollTo(0, chatContainer.bottom) }
-  }
-
-  /**
-   * Finalizes the current AI blue bubble by parsing Markdown and setting up click handlers.
-   */
-  private fun finalizeAiBubble() {
-    val tv = activeAiTextView
-    if (tv != null) {
-      val full = activeAiBuffer.toString()
-      if (full.isNotEmpty()) {
-        try {
-          tv.text = Markdown.toSpan(full)
-          tv.movementMethod = LinkMovementMethod.getInstance()
-        } catch (_: Exception) {
-          tv.text = full
-        }
-      }
-    }
-    activeAiBubbleView = null
-    activeAiTextView = null
-    activeAiBuffer.setLength(0)
-  }
-
-  /**
-   * Adds a compact tool or git action execution card into the chat transcript.
-   */
-  private fun addToolCard(title: String, detail: String?) {
-    val view = layoutInflater.inflate(R.layout.item_chat_tool, chatContainer, false)
-    val tvTitle = view.findViewById<TextView>(R.id.tv_tool_title)
-    val tvDetail = view.findViewById<TextView>(R.id.tv_tool_detail)
-
-    tvTitle.text = title
-    if (!detail.isNullOrBlank()) {
-      tvDetail.text = detail
-      tvDetail.visibility = View.VISIBLE
-    }
-
-    chatContainer.addView(view)
-    chatScroll.post { chatScroll.smoothScrollTo(0, chatContainer.bottom) }
   }
 
   private fun showGitToolsDialog(initialTab: String = "status") {
@@ -436,7 +1251,7 @@ class AcpActivity : AppCompatActivity() {
     val info = currentGitInfo ?: GitRepoHelper.inspect(this, selectedCwd)
 
     val view = layoutInflater.inflate(R.layout.dialog_git_tools, null)
-    val tvRepoName = view.findViewById<TextView>(R.id.dialog_repo_name)
+    val tvDialogRepoName = view.findViewById<TextView>(R.id.dialog_repo_name)
     val tvRepoRemote = view.findViewById<TextView>(R.id.dialog_repo_remote)
     val btnOpenWeb = view.findViewById<Button>(R.id.btn_dialog_open_web)
     val tvOutput = view.findViewById<TextView>(R.id.dialog_tool_output)
@@ -455,7 +1270,7 @@ class AcpActivity : AppCompatActivity() {
     val btnCopy = view.findViewById<Button>(R.id.btn_dialog_copy)
     val btnClose = view.findViewById<Button>(R.id.btn_dialog_close)
 
-    tvRepoName.text = "📁 ${info.repoName} (⎇ ${info.branch ?: "main"})"
+    tvDialogRepoName.text = "📁 ${info.repoName} (⎇ ${info.branch ?: "main"})"
     tvRepoRemote.text = if (info.hasGitHubRemote) "GitHub: ${info.githubSlug}" else (info.remoteUrl ?: "Local: ${info.cwd}")
 
     if (info.hasGitHubRemote && info.githubWebUrl != null) {
@@ -470,10 +1285,9 @@ class AcpActivity : AppCompatActivity() {
     }
 
     var currentContent = ""
-    val dialog = AlertDialog.Builder(this)
-      .setTitle("Git & GitHub Tools")
-      .setView(view)
-      .create()
+    val sheet = AppSheet.show(this, "Git & GitHub Tools", info.githubSlug ?: info.repoName) ?: return
+    btnClose.visibility = View.GONE
+    sheet.addView(view)
 
     fun loadStatusDiff() {
       terminalRow.visibility = View.GONE
@@ -519,7 +1333,7 @@ class AcpActivity : AppCompatActivity() {
         tvOutput.text = "No GitHub PAT saved.\n\nTo view and dispatch GitHub Actions workflows, save a token in GitHub Actions (PAT) screen."
         btnAiReview.text = "Open GitHub PAT"
         btnAiReview.setOnClickListener {
-          dialog.dismiss()
+          sheet.dismiss()
           startActivity(Intent(this@AcpActivity, GithubActivity::class.java))
         }
         return
@@ -591,7 +1405,7 @@ class AcpActivity : AppCompatActivity() {
       if (currentContent.isNotBlank()) {
         val prompt = "Please review this git information for repository ${info.repoName}:\n\n${currentContent.take(1800)}"
         setPromptOrSend(prompt)
-        dialog.dismiss()
+        sheet.dismiss()
       } else {
         Toast.makeText(this, "No content to review", Toast.LENGTH_SHORT).show()
       }
@@ -603,8 +1417,6 @@ class AcpActivity : AppCompatActivity() {
       Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
     }
 
-    btnClose.setOnClickListener { dialog.dismiss() }
-
     when (initialTab) {
       "log" -> loadLog()
       "branches" -> loadBranches()
@@ -613,16 +1425,19 @@ class AcpActivity : AppCompatActivity() {
       else -> loadStatusDiff()
     }
 
-    dialog.show()
+    sheet.pill("Close", AppSheet.QUIET)
   }
 
-  private fun connect() {
+  // ------------------------------------------------------------------ ACP Connection & Events
+
+  private fun connect(resumeId: String? = null) {
     val selectedCwd = cwd.text.toString().trim()
     if (selectedCwd == "/root/project" || selectedCwd.startsWith("/root/project/")) {
       local.isChecked = true
     }
     if (local.isChecked && (!Debian.probeOk(this) || !Debian.agyReady(this))) {
-      status.text = "Preparing local Debian agent..."
+      connecting = true
+      refreshStatus()
       btnConnect.isEnabled = false
       appendLine("Preparing Debian 12, Git, and the official agent engine...")
       lifecycleScope.launch {
@@ -632,8 +1447,9 @@ class AcpActivity : AppCompatActivity() {
         }
         btnConnect.isEnabled = true
         if (ok) {
-          doConnect()
+          doConnect(resumeId)
         } else {
+          connecting = false
           status.text = "Local agent setup failed"
           appendLine("[error] Debian or the official agent engine is not ready")
           showSetup("local Debian agent setup failed")
@@ -641,10 +1457,10 @@ class AcpActivity : AppCompatActivity() {
       }
       return
     }
-    doConnect()
+    doConnect(resumeId)
   }
 
-  private fun doConnect() {
+  private fun doConnect(resumeId: String? = null) {
     val hostValue = host.text.toString().trim().ifBlank { "127.0.0.1" }
     val portValue = port.text.toString().trim().toIntOrNull() ?: 8765
     val rawCwd = cwd.text.toString().trim().ifBlank { "/data/data/com.termux/files/home" }
@@ -655,24 +1471,27 @@ class AcpActivity : AppCompatActivity() {
     }
     val cwdValue = if (useLocalDebian && rawCwd.startsWith("/data/data/com.termux")) "/root" else rawCwd
     if (useLocalDebian && (cwdValue == "/root/project" || cwdValue.startsWith("/root/project/"))) {
-      val projectsRoot = java.io.File(filesDir, "projects").canonicalFile
+      val projectsRoot = File(filesDir, "projects").canonicalFile
       val relative = cwdValue.removePrefix("/root/project").trimStart('/')
-      val workspace = java.io.File(projectsRoot, relative).canonicalFile
-      if (workspace != projectsRoot && !workspace.path.startsWith(projectsRoot.path + java.io.File.separator)) {
+      val workspace = File(projectsRoot, relative).canonicalFile
+      if (workspace != projectsRoot && !workspace.path.startsWith(projectsRoot.path + File.separator)) {
         appendLine("[error] Workspace path must stay inside /root/project")
         status.text = "Invalid workspace path"
+        connecting = false
         refreshUi()
         return
       }
       if (!workspace.exists() && !workspace.mkdirs()) {
         appendLine("[error] Cannot create local workspace: $cwdValue")
         status.text = "Workspace unavailable"
+        connecting = false
         refreshUi()
         return
       }
       if (!workspace.isDirectory) {
         appendLine("[error] Workspace is not a directory: $cwdValue")
         status.text = "Workspace unavailable"
+        connecting = false
         refreshUi()
         return
       }
@@ -686,7 +1505,8 @@ class AcpActivity : AppCompatActivity() {
       .putString("cwd", rawCwd)
       .apply()
 
-    status.text = if (local.isChecked) "Connecting to Debian agent engine..." else "Connecting to $hostValue:$portValue..."
+    connecting = true
+    status.text = if (local.isChecked) "Connecting to Debian agent…" else "Connecting to $hostValue:$portValue…"
     btnConnect.isEnabled = false
     appendLine(if (local.isChecked) "Connecting to local Debian agent ($cwdValue)" else "Connecting to $hostValue:$portValue ($cwdValue)")
 
@@ -695,26 +1515,35 @@ class AcpActivity : AppCompatActivity() {
         val session = engine.connect(
           this@AcpActivity,
           AcpConfig(
-            hostValue,
-            portValue,
-            keyValue,
-            cwdValue,
-            selectedValue(modelSpinner, modelChoices),
-            selectedValue(modeSpinner, modeChoices)?.takeUnless { it == "auto" } ?: "accept-edits",
-            useLocalDebian
+            host = hostValue,
+            port = portValue,
+            apiKey = keyValue,
+            cwd = cwdValue,
+            model = selectedModelId,
+            mode = selectedModeId?.takeUnless { it == "auto" } ?: "accept-edits",
+            localDebian = useLocalDebian,
+            resumeSessionId = resumeId
           ),
           lifecycleScope,
           { event -> runOnUiThread { render(event) } },
           { params -> askPermission(params) }
         )
         connected = true
+        connecting = false
         connectionPanel.visibility = View.GONE
-        populateSpinners(session)
+        if (session.id == resumeId) {
+          needsContextSeed = false
+        }
+        currentSession.acpSessionId = session.id
+        populateOptions(session)
+        AcpSessionStore.save(this@AcpActivity, currentSession)
         appendLine("Connected. Session ${session.id}")
         refreshGitInfo()
         refreshUi()
       } catch (e: Exception) {
         connected = false
+        connecting = false
+        connectionPanel.visibility = View.VISIBLE
         status.text = "Connection failed"
         appendLine("[error] ${e.message}")
         showSetup(e.message)
@@ -729,11 +1558,10 @@ class AcpActivity : AppCompatActivity() {
     resolvePermission(cancelledOutcome())
     engine.close()
     connected = false
+    connecting = false
     working = false
-    streamMode = ""
-    usedTokens = null
-    contextSize = null
-    finalizeAiBubble()
+    finalizeActiveTurn()
+    syncTyping()
     appendLine("[disconnected]")
     refreshUi()
   }
@@ -754,166 +1582,206 @@ class AcpActivity : AppCompatActivity() {
   private fun modeConfigId(): String =
     engine.session?.options?.firstOrNull { it.category == "mode" }?.id ?: "mode"
 
-  private fun selectedValue(spinner: Spinner, choices: List<AcpChoice>): String? =
-    choices.getOrNull(spinner.selectedItemPosition)?.value
-
   private fun render(event: AcpEvent) {
     when (event) {
       is AcpEvent.Ready -> {
-        populateSpinners(event.session)
+        populateOptions(event.session)
         refreshUi()
       }
-      is AcpEvent.AgentText -> appendStream("text", event.text)
-      is AcpEvent.AgentThought -> appendStream("thought", event.text)
+      is AcpEvent.AgentText -> appendAiText(event.text)
+      is AcpEvent.AgentThought -> appendThoughtChunk(event.text)
       is AcpEvent.ToolCall -> {
+        finalizeThoughtBox()
         val kind = event.kind ?: "tool"
-        appendLine("[${kind}] ${event.title}")
+        syncTyping("running ${event.title.take(24)}…")
+        appendLine("[$kind] ${event.title}")
         event.detail?.let { appendLine(it) }
-        addToolCard("⚙️ [${kind}] ${event.title}", event.detail)
+
+        val toolItem = ChatItem(
+          id = event.id.ifBlank { java.util.UUID.randomUUID().toString() },
+          kind = ChatItemKind.TOOL,
+          title = event.title,
+          toolKind = kind,
+          status = event.status ?: "running",
+          detail = event.detail,
+          expanded = false
+        )
+        currentSession.items.add(toolItem)
+        val view = addToolCardView(toolItem)
+        toolViewsById[toolItem.id] = toolItem to view
+        syncEmptyHero()
+        if (pinnedBottom) scrollToEnd(immediate = false)
       }
       is AcpEvent.ToolUpdate -> {
         val head = "[${event.status ?: "update"}]"
         appendLine(head)
         event.detail?.let { appendLine(it) }
+
+        val existing = toolViewsById[event.id]
+        if (existing != null) {
+          val (item, view) = existing
+          if (!event.status.isNullOrBlank()) item.status = event.status
+          if (!event.detail.isNullOrBlank()) {
+            item.detail = if (item.detail.isNullOrBlank()) event.detail else "${item.detail}\n${event.detail}"
+          }
+          bindToolCard(view, item)
+        }
       }
       is AcpEvent.Plan -> {
         appendLine("Plan:")
         event.entries.forEach { appendLine("  $it") }
+        val planItem = ChatItem(
+          kind = ChatItemKind.PLAN,
+          title = "Execution Plan (${event.entries.size} steps)",
+          toolKind = "plan",
+          status = "completed",
+          detail = event.entries.joinToString("\n"),
+          expanded = true
+        )
+        currentSession.items.add(planItem)
+        addPlanCardView(planItem)
+        syncEmptyHero()
+        if (pinnedBottom) scrollToEnd(immediate = false)
       }
       is AcpEvent.Usage -> {
         usedTokens = event.used
         contextSize = event.size
+        currentSession.usedTokens = event.used
+        currentSession.contextSize = event.size
+        syncSpendPill()
         refreshStatus()
       }
       is AcpEvent.Notice -> {
-        appendLine("[${event.severity}] ${event.title}" + (event.description?.let { ": $it" } ?: ""))
+        val msg = "[${event.severity}] ${event.title}" + (event.description?.let { ": $it" } ?: "")
+        appendLine(msg)
+        val noteItem = ChatItem(kind = ChatItemKind.SYSTEM, text = msg)
+        currentSession.items.add(noteItem)
+        addSystemNoteView(noteItem)
+        syncEmptyHero()
       }
       is AcpEvent.ModeChanged -> {
-        val idx = modeChoices.indexOfFirst { it.value == event.modeId }
-        if (idx >= 0) {
-          suppressSpinner = true
-          modeSpinner.setSelection(idx)
-          suppressSpinner = false
-        }
-        refreshStatus()
+        selectedModeId = event.modeId
+        currentSession.mode = event.modeId
+        refreshUi()
       }
       is AcpEvent.OptionsChanged -> {
-        engine.session?.let { populateSpinners(it) }
+        engine.session?.let { populateOptions(it) }
+        refreshUi()
       }
       is AcpEvent.PromptDone -> {
         appendLine("---")
         working = false
-        finalizeAiBubble()
+        finalizeActiveTurn()
+        syncTyping()
         refreshGitInfo()
         refreshUi()
       }
       is AcpEvent.Error -> {
         appendLine("[error] ${event.message}")
         working = false
-        finalizeAiBubble()
+        val errItem = ChatItem(kind = ChatItemKind.SYSTEM, text = "Error: ${event.message}")
+        currentSession.items.add(errItem)
+        addSystemNoteView(errItem)
+        finalizeActiveTurn()
+        syncTyping()
         refreshUi()
       }
     }
   }
 
-  private fun populateSpinners(session: AcpSession) {
+  private fun populateOptions(session: AcpSession) {
     modelChoices = session.models
     modeChoices = session.modes.filterNot { it.value == "auto" }
-    suppressSpinner = true
-    setSpinner(modelSpinner, modelChoices, session.currentModel)
-    setSpinner(modeSpinner, modeChoices, session.currentMode)
-    suppressSpinner = false
-    refreshStatus()
-  }
-
-  private fun setSpinner(spinner: Spinner, choices: List<AcpChoice>, current: String?) {
-    val names = if (choices.isEmpty()) listOf("default") else choices.map { it.name }
-    val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, names)
-    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-    spinner.adapter = adapter
-    val idx = choices.indexOfFirst { it.value == current }
-    if (idx >= 0) spinner.setSelection(idx)
-  }
-
-  private fun appendStream(kind: String, text: String) {
-    if (text.isEmpty()) return
-    if (kind == "thought") {
-      val target = thinkingLog
-      if (streamMode != kind) {
-        if (streamMode.isNotEmpty()) target.append("\n")
-        streamMode = kind
-      }
-      target.append(text)
-      flush()
-    } else {
-      appendAiText(text)
+    if (!session.currentModel.isNullOrBlank()) {
+      selectedModelId = session.currentModel
+      currentSession.model = session.currentModel
     }
+    if (!session.currentMode.isNullOrBlank()) {
+      selectedModeId = session.currentMode
+      currentSession.mode = session.currentMode
+    }
+    refreshUi()
   }
 
   private fun appendLine(line: String) {
-    if (streamMode.isNotEmpty()) activityLog.append("\n")
-    streamMode = ""
     activityLog.append(line).append("\n")
-    flush()
-  }
-
-  private fun showTab(tab: String) {
-    activeTab = tab
-    chatScroll.visibility = if (tab == "chat") View.VISIBLE else View.GONE
-    thinkingScroll.visibility = if (tab == "thinking") View.VISIBLE else View.GONE
-    activityScroll.visibility = if (tab == "activity") View.VISIBLE else View.GONE
-    tabChat.isSelected = tab == "chat"
-    tabThinking.isSelected = tab == "thinking"
-    tabActivity.isSelected = tab == "activity"
-    tabChat.alpha = if (tab == "chat") 1f else 0.6f
-    tabThinking.alpha = if (tab == "thinking") 1f else 0.6f
-    tabActivity.alpha = if (tab == "activity") 1f else 0.6f
-    flush()
-  }
-
-  private fun flush() {
-    thoughts.text = thinkingLog.toString()
-    activityMessages.text = activityLog.toString()
-    when (activeTab) {
-      "thinking" -> thinkingScroll.smoothScrollTo(0, thoughts.bottom)
-      "activity" -> activityScroll.smoothScrollTo(0, activityMessages.bottom)
-      else -> chatScroll.smoothScrollTo(0, chatContainer.bottom)
-    }
   }
 
   private fun refreshUi() {
     btnConnect.text = if (connected) "Disconnect" else "Connect"
-    btnConnectionSettings.text = if (connectionPanel.visibility == View.VISIBLE) "Hide settings" else "Connection"
-    btnConnect.isEnabled = true
-    btnSend.isEnabled = connected && !working
-    btnStop.isEnabled = working
-    input.isEnabled = connected
+    btnConnect.isEnabled = !connecting
     host.isEnabled = !local.isChecked
     port.isEnabled = !local.isChecked
-    modelSpinner.isEnabled = connected
-    modeSpinner.isEnabled = connected
+
+    // Update Send / Stop circular button
+    if (working) {
+      btnSend.text = "■"
+      btnSend.setBackgroundResource(R.drawable.bg_stop)
+      btnSend.setTextColor(getColor(R.color.error))
+      btnSend.contentDescription = "Stop"
+    } else {
+      btnSend.text = "↑"
+      btnSend.setBackgroundResource(R.drawable.bg_send)
+      btnSend.setTextColor(getColor(R.color.on_primary))
+      btnSend.contentDescription = "Send"
+    }
+
+    // Update Model & Mode pills
+    val modelName = modelChoices.firstOrNull { it.value == selectedModelId }?.name
+      ?: selectedModelId
+      ?: "model"
+    chipModel.text = "$modelName ▾"
+
+    val modeName = modeChoices.firstOrNull { it.value == selectedModeId }?.name
+      ?: selectedModeId
+      ?: "accept-edits"
+    chipMode.text = modeName
+
+    syncSpendPill()
     refreshStatus()
   }
 
+  private fun syncSpendPill() {
+    val used = usedTokens
+    val size = contextSize
+    if (used != null && size != null && size > 0) {
+      tvSpend.visibility = View.VISIBLE
+      tvSpend.text = "⇅ ${formatCompact(used)}/${formatCompact(size)}"
+    } else if (used != null && used > 0) {
+      tvSpend.visibility = View.VISIBLE
+      tvSpend.text = "⇅ ${formatCompact(used)}"
+    } else {
+      tvSpend.visibility = View.GONE
+    }
+  }
+
+  private fun formatCompact(n: Long): String = when {
+    n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
+    n >= 1_000 -> String.format(Locale.US, "%.1fk", n / 1_000.0)
+    else -> n.toString()
+  }
+
   private fun refreshStatus() {
+    if (connecting) return
     if (!connected) {
-      if (status.text != "Connection failed") status.text = "Not connected"
+      if (status.text != "Connection failed") status.text = "Offline · tap ⚙ to connect"
       return
     }
-    val session = engine.session
-    val model = modelChoices.getOrNull(modelSpinner.selectedItemPosition)?.name ?: session?.currentModel ?: "default"
-    val mode = modeChoices.getOrNull(modeSpinner.selectedItemPosition)?.name ?: session?.currentMode ?: "default"
-    val usage = if (usedTokens != null && contextSize != null) " · $usedTokens/$contextSize tokens" else ""
+    val model = modelChoices.firstOrNull { it.value == selectedModelId }?.name ?: selectedModelId ?: "default"
+    val mode = modeChoices.firstOrNull { it.value == selectedModeId }?.name ?: selectedModeId ?: "default"
     val prefix = if (working) "Running" else "Connected"
-    status.text = "$prefix · $model · $mode$usage"
+    status.text = "$prefix · $model · $mode"
   }
+
+  // ------------------------------------------------------------------ Inline Permission Card
 
   private fun resolvePermission(result: JSONObject) {
     val resolver = permissionResolver ?: return
     permissionResolver = null
-    val dialog = permissionDialog
-    permissionDialog = null
-    runCatching { dialog?.dismiss() }
+    runOnUiThread {
+      permSlot.removeAllViews()
+      permSlot.visibility = View.GONE
+    }
     resolver(result)
   }
 
@@ -928,7 +1796,7 @@ class AcpActivity : AppCompatActivity() {
   private suspend fun askPermission(params: JSONObject): JSONObject =
     suspendCancellableCoroutine { cont ->
       val tool = params.optJSONObject("toolCall")
-      val title = tool?.optString("title").orEmpty().ifBlank { "Tool call" }
+      val title = tool?.optString("title").orEmpty().ifBlank { "Permission required" }
       val kind = tool?.optString("kind").orEmpty()
       val command = tool?.optJSONObject("rawInput")?.optString("CommandLine").orEmpty()
       val options = params.optJSONArray("options") ?: JSONArray()
@@ -947,41 +1815,88 @@ class AcpActivity : AppCompatActivity() {
           if (done.compareAndSet(false, true) && cont.isActive) cont.resume(result)
         }
 
-        val message = buildString {
-          append(title)
-          if (command.isNotBlank() && !title.contains(command)) append("\n\n$command")
-          if (kind.isNotBlank()) append("\n\nKind: $kind")
+        val card = LinearLayout(this).apply {
+          orientation = LinearLayout.VERTICAL
+          setBackgroundResource(R.drawable.bg_perm_card)
+          val p = AppSheet.dp(this@AcpActivity, 14)
+          setPadding(p, AppSheet.dp(this@AcpActivity, 12), p, AppSheet.dp(this@AcpActivity, 12))
         }
 
-        val container = android.widget.LinearLayout(this).apply {
-          orientation = android.widget.LinearLayout.VERTICAL
-          setPadding(48, 16, 48, 16)
+        val head = TextView(this).apply {
+          text = "🛡  Permission required"
+          textSize = 12f
+          setTypeface(typeface, Typeface.BOLD)
+          setTextColor(getColor(R.color.primary))
+        }
+        card.addView(head)
+
+        val body = TextView(this).apply {
+          text = buildString {
+            append(title)
+            if (command.isNotBlank() && !title.contains(command)) append("\n$command")
+            if (kind.isNotBlank()) append("\nKind: $kind")
+          }
+          textSize = 13f
+          setTextColor(getColor(R.color.on_background))
+          setPadding(0, AppSheet.dp(this@AcpActivity, 4), 0, AppSheet.dp(this@AcpActivity, 10))
+        }
+        card.addView(body)
+
+        val btnRow = LinearLayout(this).apply {
+          orientation = LinearLayout.VERTICAL
         }
         optionList.forEach { option ->
-          container.addView(Button(this).apply {
+          val optKind = option.optString("kind")
+          val isReject = optKind.startsWith("reject")
+          val pill = TextView(this).apply {
             text = optionLabel(option)
-            isAllCaps = false
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minHeight = AppSheet.dp(this@AcpActivity, 38)
+            setTextColor(if (isReject) getColor(R.color.error) else getColor(R.color.on_primary))
+            background = GradientDrawable().apply {
+              setColor(if (isReject) getColor(R.color.stop_bg) else getColor(R.color.primary))
+              cornerRadius = AppSheet.dp(this@AcpActivity, 19).toFloat()
+            }
             setOnClickListener {
+              AppSheet.haptic(it)
               resolvePermission(selectedOutcome(option.optString("optionId")))
             }
-          })
+          }
+          AppSheet.attachPress(pill)
+          btnRow.addView(pill, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+          ).apply { topMargin = AppSheet.dp(this@AcpActivity, 6) })
         }
         if (reject == null) {
-          container.addView(Button(this).apply {
+          val cancelPill = TextView(this).apply {
             text = "Reject"
-            isAllCaps = false
-            setOnClickListener { resolvePermission(cancelledOutcome()) }
-          })
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minHeight = AppSheet.dp(this@AcpActivity, 38)
+            setTextColor(getColor(R.color.error))
+            background = GradientDrawable().apply {
+              setColor(getColor(R.color.stop_bg))
+              cornerRadius = AppSheet.dp(this@AcpActivity, 19).toFloat()
+            }
+            setOnClickListener {
+              AppSheet.haptic(it)
+              resolvePermission(cancelledOutcome())
+            }
+          }
+          AppSheet.attachPress(cancelPill)
+          btnRow.addView(cancelPill, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+          ).apply { topMargin = AppSheet.dp(this@AcpActivity, 6) })
         }
 
-        val dialog = AlertDialog.Builder(this)
-          .setTitle("Permission required")
-          .setMessage(message)
-          .setView(container)
-          .setOnCancelListener { resolvePermission(cancelledOutcome()) }
-          .create()
-        permissionDialog = dialog
-        dialog.show()
+        card.addView(btnRow)
+        permSlot.removeAllViews()
+        permSlot.addView(card)
+        permSlot.visibility = View.VISIBLE
+        if (pinnedBottom) scrollToEnd(immediate = true)
       }
     }
 
@@ -1009,22 +1924,18 @@ class AcpActivity : AppCompatActivity() {
       if (local.isChecked) {
         append("Local Debian mode needs no Termux relay and uses Debian's /bin/bash, so shell commands work. Either enter a Gemini API key above, or open Debian sandbox and run `agy acp --login` in the command box to use Google sign-in.\n")
       } else {
-        append("In Termux (stop the old relay with Ctrl+C first):\n")
+        append("In Termux:\n")
         append(cmd)
-        append("\n\nThen Connect to 127.0.0.1:8765.\n")
-        append("The settings file disables the CLI terminal sandbox; Android/Termux cannot create it, which makes shell commands fail with permission denied. The LD_PRELOAD line lets the CLI spawn Termux binaries under Android's exec restrictions. If settings.json already has custom keys, merge these two keys instead of overwriting it. The shell-ok check must print shell-ok before you start socat.\n")
-        append("agy acp --login uses your Google account. Alternatively enter a Gemini API key above or set GEMINI_API_KEY in Termux.")
+        append("\n\nThen tap Connect to 127.0.0.1:8765.")
       }
     }
-    AlertDialog.Builder(this)
-      .setTitle("Official CLI engine")
-      .setMessage(message)
-      .setPositiveButton("Copy commands") { _, _ ->
+    AppSheet.show(this, "Official CLI setup", if (local.isChecked) "Local Debian sandbox" else "Termux relay")
+      ?.msg(message)
+      ?.pill("Copy commands", AppSheet.PRIMARY) {
         val cm = getSystemService(ClipboardManager::class.java)
         cm.setPrimaryClip(ClipData.newPlainText("Antigravity CLI setup", cmd))
         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
       }
-      .setNegativeButton("Close", null)
-      .show()
+      ?.pill("Close", AppSheet.QUIET)
   }
 }

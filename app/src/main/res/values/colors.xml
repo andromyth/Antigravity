@@ -3,8 +3,11 @@
   <color name="primary_container">#E8E0FF</color>
   <color name="background">#FFFFFF</color>
   <color name="surface">#F7F6FA</color>
+  <color name="surface2">#EFEFF5</color>
   <color name="on_primary">#FFFFFF</color>
   <color name="on_background">#1C1B1F</color>
+  <color name="text_secondary">#565B66</color>
+  <color name="text_tertiary">#8A8F99</color>
   <color name="error">#B3261E</color>
 
   <!-- Chat message bubbles: User Yellow & AI Blue -->
@@ -17,6 +20,15 @@
   <color name="chat_ai_blue_border">#3B82F6</color>
   <color name="chat_ai_blue_text">#0F172A</color>
   <color name="chat_ai_blue_label">#1D4ED8</color>
+
+  <!-- OpenCode-style cards, composer & sheet tokens -->
+  <color name="sheet_bg">#FFFFFF</color>
+  <color name="composer_bg">#F5F4F8</color>
+  <color name="thought_card_bg">#F4F3FF</color>
+  <color name="thought_card_stroke">#D5D0FA</color>
+  <color name="perm_card_bg">#EEF2FF</color>
+  <color name="perm_card_stroke">#818CF8</color>
+  <color name="stop_bg">#FEE2E2</color>
 
   <color name="card_stroke">#E5E7EB</color>
   <color name="chip_bg">#F3F4F6</color>

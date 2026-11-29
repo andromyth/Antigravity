@@ -2,38 +2,106 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
-  android:orientation="vertical"
-  android:padding="12dp">
+  android:background="@color/background"
+  android:orientation="vertical">
 
-  <!-- Header / Auth Status -->
+  <!-- OpenCode-style Header -->
   <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
-    android:orientation="horizontal">
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
 
     <TextView
-      android:id="@+id/status"
+      android:id="@+id/btn_back"
+      android:layout_width="40dp"
+      android:layout_height="40dp"
+      android:layout_marginEnd="10dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:contentDescription="Back"
+      android:focusable="true"
+      android:gravity="center"
+      android:minWidth="40dp"
+      android:text="‹"
+      android:textColor="@color/primary"
+      android:textSize="22sp"
+      android:textStyle="bold" />
+
+    <LinearLayout
       android:layout_width="0dp"
       android:layout_height="wrap_content"
       android:layout_weight="1"
-      android:text="Not authenticated"
-      android:textStyle="bold" />
+      android:orientation="vertical">
 
-    <Button
+      <TextView
+        android:id="@+id/tv_header_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Cloud Agent"
+        android:textColor="@color/on_background"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Not authenticated"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+    </LinearLayout>
+
+    <TextView
+      android:id="@+id/btn_sessions"
+      android:layout_width="40dp"
+      android:layout_height="40dp"
+      android:layout_marginEnd="6dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:contentDescription="Conversations"
+      android:focusable="true"
+      android:gravity="center"
+      android:text="≡"
+      android:textColor="@color/primary"
+      android:textSize="20sp" />
+
+    <TextView
       android:id="@+id/btn_new"
-      android:layout_width="wrap_content"
-      android:layout_height="36dp"
-      android:text="New"
-      android:textSize="11sp" />
+      android:layout_width="40dp"
+      android:layout_height="40dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:contentDescription="New conversation"
+      android:focusable="true"
+      android:gravity="center"
+      android:text="＋"
+      android:textColor="@color/primary"
+      android:textSize="19sp" />
   </LinearLayout>
 
-  <!-- Navigation / Engine Shortcuts in a horizontal scrollable row -->
+  <View
+    android:layout_width="match_parent"
+    android:layout_height="1dp"
+    android:background="@color/card_stroke" />
+
+  <!-- Compact Navigation / Shortcuts Strip -->
   <HorizontalScrollView
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="4dp"
-    android:layout_marginBottom="4dp"
+    android:background="@color/surface"
+    android:paddingStart="12dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="6dp"
     android:scrollbars="none">
 
     <LinearLayout
@@ -41,85 +109,216 @@
       android:layout_height="wrap_content"
       android:orientation="horizontal">
 
-      <Button
+      <TextView
         android:id="@+id/btn_acp"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_chip"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingLeft="11dp"
+        android:paddingTop="5dp"
+        android:paddingRight="11dp"
+        android:paddingBottom="5dp"
         android:text="Official CLI (ACP)"
-        android:textSize="11sp" />
+        android:textColor="@color/primary"
+        android:textSize="11sp"
+        android:textStyle="bold" />
 
-      <Button
+      <TextView
         android:id="@+id/btn_github"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
-        android:layout_marginStart="4dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_chip"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingLeft="11dp"
+        android:paddingTop="5dp"
+        android:paddingRight="11dp"
+        android:paddingBottom="5dp"
         android:text="GitHub PAT"
+        android:textColor="@color/chip_text"
         android:textSize="11sp" />
 
-      <Button
+      <TextView
         android:id="@+id/btn_debian"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
-        android:layout_marginStart="4dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_chip"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingLeft="11dp"
+        android:paddingTop="5dp"
+        android:paddingRight="11dp"
+        android:paddingBottom="5dp"
         android:text="Debian Sandbox"
+        android:textColor="@color/chip_text"
         android:textSize="11sp" />
 
-      <Button
+      <TextView
         android:id="@+id/btn_artifacts"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
-        android:layout_marginStart="4dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_chip"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingLeft="11dp"
+        android:paddingTop="5dp"
+        android:paddingRight="11dp"
+        android:paddingBottom="5dp"
         android:text="Artifacts"
+        android:textColor="@color/chip_text"
         android:textSize="11sp" />
 
-      <Button
+      <TextView
         android:id="@+id/btn_signin"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
-        android:layout_marginStart="4dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_chip"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingLeft="11dp"
+        android:paddingTop="5dp"
+        android:paddingRight="11dp"
+        android:paddingBottom="5dp"
         android:text="Google Sign-In"
+        android:textColor="@color/chip_text"
         android:textSize="11sp" />
 
-      <Button
+      <TextView
         android:id="@+id/btn_apikey"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
-        android:layout_marginStart="4dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_chip"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingLeft="11dp"
+        android:paddingTop="5dp"
+        android:paddingRight="11dp"
+        android:paddingBottom="5dp"
         android:text="Gemini API Key"
+        android:textColor="@color/chip_text"
         android:textSize="11sp" />
     </LinearLayout>
   </HorizontalScrollView>
 
-  <!-- Chat Transcript: User Yellow Bubbles (Right) and AI Blue Bubbles (Left) -->
-  <ScrollView
-    android:id="@+id/main_chat_scroll"
+  <View
+    android:layout_width="match_parent"
+    android:layout_height="1dp"
+    android:background="@color/card_stroke" />
+
+  <!-- Transcript Area with Empty Hero State + Scroll Pill -->
+  <FrameLayout
     android:layout_width="match_parent"
     android:layout_height="0dp"
-    android:layout_weight="1"
-    android:fillViewport="true">
+    android:layout_weight="1">
 
-    <LinearLayout
-      android:id="@+id/chat_container"
+    <ScrollView
+      android:id="@+id/main_chat_scroll"
       android:layout_width="match_parent"
-      android:layout_height="wrap_content"
-      android:orientation="vertical"
-      android:padding="6dp">
+      android:layout_height="match_parent"
+      android:fillViewport="true"
+      android:overScrollMode="never"
+      android:scrollbars="vertical">
 
-      <!-- Legacy messages TextView retained for compatibility -->
-      <TextView
-        android:id="@+id/messages"
+      <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:visibility="gone" />
-    </LinearLayout>
-  </ScrollView>
+        android:orientation="vertical">
+
+        <LinearLayout
+          android:id="@+id/empty_hero"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:gravity="center_horizontal"
+          android:orientation="vertical"
+          android:paddingStart="24dp"
+          android:paddingTop="36dp"
+          android:paddingEnd="24dp"
+          android:paddingBottom="16dp">
+
+          <TextView
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:background="@drawable/bg_hero"
+            android:gravity="center"
+            android:text="◆"
+            android:textColor="@color/on_primary"
+            android:textSize="30sp" />
+
+          <TextView
+            android:id="@+id/hero_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="14dp"
+            android:text="Good evening"
+            android:textColor="@color/on_background"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+          <TextView
+            android:id="@+id/hero_sub"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingTop="5dp"
+            android:text="Managed Gemini agent in a remote sandbox"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+          android:id="@+id/chat_container"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:orientation="vertical"
+          android:paddingStart="14dp"
+          android:paddingTop="10dp"
+          android:paddingEnd="14dp"
+          android:paddingBottom="14dp">
+
+          <TextView
+            android:id="@+id/messages"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+        </LinearLayout>
+      </LinearLayout>
+    </ScrollView>
+
+    <TextView
+      android:id="@+id/scroll_pill"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_gravity="bottom|center_horizontal"
+      android:layout_marginBottom="12dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:focusable="true"
+      android:paddingStart="16dp"
+      android:paddingTop="7dp"
+      android:paddingEnd="16dp"
+      android:paddingBottom="7dp"
+      android:text="↓  latest"
+      android:textColor="@color/primary"
+      android:textSize="12sp"
+      android:textStyle="bold"
+      android:visibility="gone" />
+  </FrameLayout>
 
   <!-- GitHub Quick Action Chips Bar -->
   <HorizontalScrollView
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="4dp"
-    android:layout_marginBottom="2dp"
+    android:paddingStart="12dp"
+    android:paddingTop="2dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="4dp"
     android:scrollbars="none">
 
     <LinearLayout
@@ -140,7 +339,7 @@
         android:paddingBottom="5dp"
         android:text="⚡ Review Code"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_main_commit"
@@ -156,7 +355,7 @@
         android:paddingBottom="5dp"
         android:text="🚀 Commit Message"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_main_pr"
@@ -172,7 +371,7 @@
         android:paddingBottom="5dp"
         android:text="🔀 Create PR"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_main_tour"
@@ -188,33 +387,85 @@
         android:paddingBottom="5dp"
         android:text="🤖 Repo Architecture"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
     </LinearLayout>
   </HorizontalScrollView>
 
-  <EditText
-    android:id="@+id/input"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:hint="Ask Antigravity..."
-    android:maxLines="3" />
-
+  <!-- Unified OpenCode Pill Composer Bar -->
   <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="horizontal">
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingTop="2dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="10dp">
 
-    <Button
-      android:id="@+id/btn_send"
-      android:layout_width="0dp"
+    <LinearLayout
+      android:id="@+id/composer_card"
+      android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_weight="1"
-      android:text="Send" />
+      android:background="@drawable/bg_composer_card"
+      android:orientation="vertical">
 
-    <Button
-      android:id="@+id/btn_stop"
-      android:layout_width="wrap_content"
-      android:layout_height="wrap_content"
-      android:text="Stop" />
+      <EditText
+        android:id="@+id/input"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@null"
+        android:hint="Ask Antigravity…"
+        android:inputType="textCapSentences|textMultiLine"
+        android:maxLines="6"
+        android:paddingStart="18dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="4dp"
+        android:textColor="@color/on_background"
+        android:textColorHint="@color/text_tertiary"
+        android:textSize="15sp" />
+
+      <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+          android:id="@+id/btn_palette"
+          android:layout_width="38dp"
+          android:layout_height="38dp"
+          android:background="@drawable/bg_chip"
+          android:clickable="true"
+          android:contentDescription="Menu"
+          android:focusable="true"
+          android:gravity="center"
+          android:text="⌘"
+          android:textColor="@color/primary"
+          android:textSize="16sp" />
+
+        <View
+          android:layout_width="0dp"
+          android:layout_height="1dp"
+          android:layout_weight="1" />
+
+        <TextView
+          android:id="@+id/btn_send"
+          android:layout_width="40dp"
+          android:layout_height="40dp"
+          android:background="@drawable/bg_send"
+          android:clickable="true"
+          android:contentDescription="Send"
+          android:focusable="true"
+          android:gravity="center"
+          android:text="↑"
+          android:textColor="@color/on_primary"
+          android:textSize="19sp"
+          android:textStyle="bold" />
+      </LinearLayout>
+    </LinearLayout>
   </LinearLayout>
 </LinearLayout>

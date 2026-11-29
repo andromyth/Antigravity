@@ -1,31 +1,43 @@
 <resources>
-  <color name="primary">#8278FF</color>
-  <color name="primary_container">#372E63</color>
-  <color name="background">#121212</color>
-  <color name="surface">#1E1E24</color>
-  <color name="on_primary">#FFFFFF</color>
-  <color name="on_background">#F5F5F7</color>
-  <color name="error">#CF6679</color>
+  <color name="primary">#7C9CFF</color>
+  <color name="primary_container">#1E2949</color>
+  <color name="background">#090B10</color>
+  <color name="surface">#0F131D</color>
+  <color name="surface2">#161C2B</color>
+  <color name="on_primary">#0A0D18</color>
+  <color name="on_background">#F4F6FB</color>
+  <color name="text_secondary">#ABAFBC</color>
+  <color name="text_tertiary">#6E7280</color>
+  <color name="error">#E07A7A</color>
 
   <!-- Chat message bubbles for night mode: User Warm Amber/Yellow & AI Midnight Blue -->
-  <color name="chat_user_yellow_bg">#713F12</color>
+  <color name="chat_user_yellow_bg">#422006</color>
   <color name="chat_user_yellow_border">#FACC15</color>
   <color name="chat_user_yellow_text">#FEF9C3</color>
   <color name="chat_user_yellow_label">#FDE047</color>
 
-  <color name="chat_ai_blue_bg">#172554</color>
+  <color name="chat_ai_blue_bg">#111F42</color>
   <color name="chat_ai_blue_border">#60A5FA</color>
-  <color name="chat_ai_blue_text">#F8FAFC</color>
+  <color name="chat_ai_blue_text">#F4F6FB</color>
   <color name="chat_ai_blue_label">#93C5FD</color>
 
-  <color name="card_stroke">#374151</color>
-  <color name="chip_bg">#1F2937</color>
-  <color name="chip_stroke">#4B5563</color>
-  <color name="chip_text">#F3F4F6</color>
+  <!-- OpenCode-style cards, composer & sheet tokens -->
+  <color name="sheet_bg">#0F131D</color>
+  <color name="composer_bg">#131826</color>
+  <color name="thought_card_bg">#0D111C</color>
+  <color name="thought_card_stroke">#263459</color>
+  <color name="perm_card_bg">#162040</color>
+  <color name="perm_card_stroke">#5B6CFF</color>
+  <color name="stop_bg">#3A1A22</color>
 
-  <color name="git_badge_bg">#1E293B</color>
-  <color name="git_badge_border">#334155</color>
+  <color name="card_stroke">#1F273B</color>
+  <color name="chip_bg">#161C2B</color>
+  <color name="chip_stroke">#263047</color>
+  <color name="chip_text">#E2E8F0</color>
+
+  <color name="git_badge_bg">#141A29</color>
+  <color name="git_badge_border">#263047</color>
   <color name="git_badge_text">#E2E8F0</color>
-  <color name="git_clean_green">#22C55E</color>
-  <color name="git_dirty_amber">#F59E0B</color>
+  <color name="git_clean_green">#7FD1A7</color>
+  <color name="git_dirty_amber">#E5C07B</color>
 </resources>

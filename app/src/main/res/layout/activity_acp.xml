@@ -2,43 +2,154 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
-  android:orientation="vertical"
-  android:padding="12dp">
+  android:background="@color/background"
+  android:orientation="vertical">
 
-  <!-- Connection Status Header -->
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:gravity="center_vertical" android:orientation="horizontal">
-    <TextView android:id="@+id/status"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-      android:text="Not connected" android:textStyle="bold"/>
-    <Button android:id="@+id/btn_connection_settings"
-      android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Connection"/>
-  </LinearLayout>
-
-  <!-- Git Repository & GitHub Toolbar -->
-  <LinearLayout android:id="@+id/git_repo_bar"
+  <!-- OpenCode-style Header -->
+  <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="4dp"
-    android:layout_marginBottom="4dp"
-    android:background="@drawable/bg_git_bar"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="6dp">
+    android:paddingStart="12dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
 
-    <TextView android:id="@+id/tv_repo_name"
+    <TextView
+      android:id="@+id/btn_back"
+      android:layout_width="40dp"
+      android:layout_height="40dp"
+      android:layout_marginEnd="10dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:contentDescription="Back"
+      android:focusable="true"
+      android:gravity="center"
+      android:minWidth="40dp"
+      android:text="‹"
+      android:textColor="@color/primary"
+      android:textSize="22sp"
+      android:textStyle="bold" />
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:orientation="vertical">
+
+      <TextView
+        android:id="@+id/tv_header_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="New chat"
+        android:textColor="@color/on_background"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Not connected"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Token / context pill -->
+    <TextView
+      android:id="@+id/tv_spend"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginEnd="6dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:contentDescription="Context usage"
+      android:ellipsize="middle"
+      android:focusable="true"
+      android:fontFamily="monospace"
+      android:maxLines="1"
+      android:maxWidth="112dp"
+      android:paddingStart="9dp"
+      android:paddingTop="7dp"
+      android:paddingEnd="9dp"
+      android:paddingBottom="7dp"
+      android:text="⇅ 0"
+      android:textColor="@color/text_secondary"
+      android:textSize="10sp"
+      android:visibility="gone" />
+
+    <!-- Sessions button -->
+    <TextView
+      android:id="@+id/btn_sessions"
+      android:layout_width="40dp"
+      android:layout_height="40dp"
+      android:layout_marginEnd="6dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:contentDescription="Sessions"
+      android:focusable="true"
+      android:gravity="center"
+      android:text="≡"
+      android:textColor="@color/primary"
+      android:textSize="20sp" />
+
+    <!-- Connection settings toggle -->
+    <TextView
+      android:id="@+id/btn_connection_settings"
+      android:layout_width="40dp"
+      android:layout_height="40dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:contentDescription="Connection settings"
+      android:focusable="true"
+      android:gravity="center"
+      android:text="⚙"
+      android:textColor="@color/primary"
+      android:textSize="17sp" />
+  </LinearLayout>
+
+  <View
+    android:layout_width="match_parent"
+    android:layout_height="1dp"
+    android:background="@color/card_stroke" />
+
+  <!-- Compact Git Repository & GitHub Strip -->
+  <LinearLayout
+    android:id="@+id/git_repo_bar"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/surface"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="6dp">
+
+    <TextView
+      android:id="@+id/tv_repo_name"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
       android:ellipsize="end"
       android:maxLines="1"
-      android:text="📁 Project"
+      android:maxWidth="150dp"
+      android:text="📁 Workspace"
+      android:textColor="@color/on_background"
       android:textSize="12sp"
       android:textStyle="bold" />
 
-    <TextView android:id="@+id/tv_git_branch"
+    <TextView
+      android:id="@+id/tv_git_branch"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
-      android:layout_marginStart="6dp"
+      android:layout_marginStart="8dp"
       android:background="@drawable/bg_git_chip"
       android:paddingLeft="8dp"
       android:paddingTop="2dp"
@@ -48,135 +159,268 @@
       android:textColor="@color/chip_text"
       android:textSize="11sp" />
 
-    <TextView android:id="@+id/tv_git_status"
-      android:layout_width="wrap_content"
+    <TextView
+      android:id="@+id/tv_git_status"
+      android:layout_width="0dp"
       android:layout_height="wrap_content"
-      android:layout_marginStart="6dp"
+      android:layout_marginStart="8dp"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:maxLines="1"
       android:text="● Clean"
       android:textColor="@color/git_clean_green"
       android:textSize="11sp"
       android:textStyle="bold" />
 
-    <View android:layout_width="0dp"
-      android:layout_height="1dp"
-      android:layout_weight="1" />
-
-    <Button android:id="@+id/btn_git_tools"
+    <TextView
+      android:id="@+id/btn_git_tools"
       android:layout_width="wrap_content"
-      android:layout_height="36dp"
+      android:layout_height="wrap_content"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:focusable="true"
       android:paddingLeft="10dp"
+      android:paddingTop="4dp"
       android:paddingRight="10dp"
+      android:paddingBottom="4dp"
       android:text="Git &amp; GitHub ▾"
-      android:textSize="11sp" />
+      android:textColor="@color/primary"
+      android:textSize="11sp"
+      android:textStyle="bold" />
   </LinearLayout>
 
-  <!-- Connection Panel (Collapsible) -->
-  <LinearLayout android:id="@+id/connection_panel"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="vertical">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+  <View
+    android:layout_width="match_parent"
+    android:layout_height="1dp"
+    android:background="@color/card_stroke" />
+
+  <!-- Collapsible Connection Panel -->
+  <LinearLayout
+    android:id="@+id/connection_panel"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/surface"
+    android:orientation="vertical"
+    android:padding="12dp"
+    android:visibility="visible">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
       android:orientation="horizontal">
-      <EditText android:id="@+id/host"
-        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2"
-        android:hint="Host" android:text="127.0.0.1" android:inputType="text"/>
-      <EditText android:id="@+id/port"
-        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-        android:hint="Port" android:text="8765" android:inputType="number"/>
-      <Button android:id="@+id/btn_connect"
-        android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Connect"/>
+
+      <EditText
+        android:id="@+id/host"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="2"
+        android:hint="Host"
+        android:inputType="text"
+        android:text="127.0.0.1"
+        android:textSize="13sp" />
+
+      <EditText
+        android:id="@+id/port"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:hint="Port"
+        android:inputType="number"
+        android:text="8765"
+        android:textSize="13sp" />
+
+      <Button
+        android:id="@+id/btn_connect"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Connect" />
     </LinearLayout>
 
-    <EditText android:id="@+id/apikey"
-      android:layout_width="match_parent" android:layout_height="wrap_content"
+    <EditText
+      android:id="@+id/apikey"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
       android:hint="Gemini API key (optional if agy is signed in)"
-      android:inputType="textPassword"/>
+      android:inputType="textPassword"
+      android:textSize="13sp" />
 
-    <EditText android:id="@+id/cwd"
-      android:layout_width="match_parent" android:layout_height="wrap_content"
+    <EditText
+      android:id="@+id/cwd"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
       android:hint="Workspace path on the CLI machine"
-      android:text="/data/data/com.termux/files/home" android:inputType="text"/>
+      android:inputType="text"
+      android:text="/data/data/com.termux/files/home"
+      android:textSize="13sp" />
 
-    <CheckBox android:id="@+id/local_debian"
-      android:layout_width="match_parent" android:layout_height="wrap_content"
-      android:text="Run agent in Debian sandbox (no Termux relay)"/>
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
 
-    <Button android:id="@+id/btn_setup"
-      android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Setup instructions"/>
+      <CheckBox
+        android:id="@+id/local_debian"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="Run agent in Debian sandbox"
+        android:textSize="12sp" />
+
+      <Button
+        android:id="@+id/btn_setup"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:text="Setup"
+        android:textSize="11sp" />
+    </LinearLayout>
   </LinearLayout>
 
-  <!-- Model and Mode Selection -->
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal">
-    <Spinner android:id="@+id/model"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
-    <Spinner android:id="@+id/mode"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"/>
-  </LinearLayout>
+  <!-- Transcript Area with Empty Hero State + Scroll Pill -->
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1">
 
-  <!-- Session Controls -->
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal">
-    <Button android:id="@+id/btn_new"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="New session"/>
-    <Button android:id="@+id/btn_clear"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Clear"/>
-  </LinearLayout>
+    <ScrollView
+      android:id="@+id/chat_scroll"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:fillViewport="true"
+      android:overScrollMode="never"
+      android:scrollbars="vertical">
 
-  <!-- Tabs: Chat / Thinking / Activity -->
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal">
-    <Button android:id="@+id/tab_chat"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Chat"/>
-    <Button android:id="@+id/tab_thinking"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Thinking"/>
-    <Button android:id="@+id/tab_activity"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Activity"/>
-  </LinearLayout>
-
-  <!-- Chat & Streams Container -->
-  <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
-    <!-- Chat Scroll with Yellow User Bubbles & Blue AI Bubbles -->
-    <ScrollView android:id="@+id/chat_scroll"
-      android:layout_width="match_parent" android:layout_height="match_parent"
-      android:fillViewport="true">
-      <LinearLayout android:id="@+id/chat_container"
+      <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="6dp">
-        <!-- Legacy text view kept hidden for compatibility -->
-        <TextView android:id="@+id/messages"
-          android:layout_width="match_parent" android:layout_height="wrap_content"
-          android:visibility="gone"/>
+        android:orientation="vertical">
+
+        <!-- OpenCode-style Empty Hero State -->
+        <LinearLayout
+          android:id="@+id/empty_hero"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:gravity="center_horizontal"
+          android:orientation="vertical"
+          android:paddingStart="24dp"
+          android:paddingTop="34dp"
+          android:paddingEnd="24dp"
+          android:paddingBottom="16dp">
+
+          <TextView
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:background="@drawable/bg_hero"
+            android:gravity="center"
+            android:text="◆"
+            android:textColor="@color/on_primary"
+            android:textSize="30sp" />
+
+          <TextView
+            android:id="@+id/hero_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="14dp"
+            android:text="Good evening"
+            android:textColor="@color/on_background"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+          <TextView
+            android:id="@+id/hero_sub"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:lineSpacingExtra="2dp"
+            android:paddingTop="5dp"
+            android:text="How can I help with your repository today?"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+          <LinearLayout
+            android:id="@+id/suggest_box"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="16dp" />
+        </LinearLayout>
+
+        <!-- Chat Bubbles: Yellow User (Right), Blue AI (Left), Expandable Thinking & Tool Cards -->
+        <LinearLayout
+          android:id="@+id/chat_container"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:orientation="vertical"
+          android:paddingStart="14dp"
+          android:paddingTop="10dp"
+          android:paddingEnd="14dp"
+          android:paddingBottom="14dp">
+
+          <TextView
+            android:id="@+id/messages"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+        </LinearLayout>
       </LinearLayout>
     </ScrollView>
 
-    <!-- Thinking Stream -->
-    <ScrollView android:id="@+id/thinking_scroll"
-      android:layout_width="match_parent" android:layout_height="match_parent"
-      android:visibility="gone">
-      <TextView android:id="@+id/thoughts"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textIsSelectable="true" android:textSize="13sp" android:padding="8dp"/>
-    </ScrollView>
-
-    <!-- Activity Stream -->
-    <ScrollView android:id="@+id/activity_scroll"
-      android:layout_width="match_parent" android:layout_height="match_parent"
-      android:visibility="gone">
-      <TextView android:id="@+id/activity_messages"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textIsSelectable="true" android:textSize="12sp" android:padding="8dp"/>
-    </ScrollView>
+    <!-- Floating ↓ latest scroll pill -->
+    <TextView
+      android:id="@+id/scroll_pill"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_gravity="bottom|center_horizontal"
+      android:layout_marginBottom="12dp"
+      android:background="@drawable/bg_chip"
+      android:clickable="true"
+      android:contentDescription="Scroll to latest"
+      android:focusable="true"
+      android:paddingStart="16dp"
+      android:paddingTop="7dp"
+      android:paddingEnd="16dp"
+      android:paddingBottom="7dp"
+      android:text="↓  latest"
+      android:textColor="@color/primary"
+      android:textSize="12sp"
+      android:textStyle="bold"
+      android:visibility="gone" />
   </FrameLayout>
 
-  <!-- GitHub Quick Action Chips Bar -->
+  <!-- Inline Permission Approval Card Slot -->
+  <LinearLayout
+    android:id="@+id/perm_slot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="14dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="4dp"
+    android:visibility="gone" />
+
+  <!-- Three-Dot Typing Indicator Slot -->
+  <LinearLayout
+    android:id="@+id/typing_slot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="18dp"
+    android:paddingTop="2dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="2dp"
+    android:visibility="gone" />
+
+  <!-- GitHub Quick Action Chips Strip -->
   <HorizontalScrollView
     android:id="@+id/git_quick_chips_scroll"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="4dp"
-    android:layout_marginBottom="2dp"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="2dp"
+    android:paddingBottom="4dp"
     android:scrollbars="none">
 
     <LinearLayout
@@ -198,7 +442,7 @@
         android:paddingBottom="5dp"
         android:text="🔍 git status"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_git_diff"
@@ -214,7 +458,7 @@
         android:paddingBottom="5dp"
         android:text="📝 git diff"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_git_log"
@@ -230,7 +474,7 @@
         android:paddingBottom="5dp"
         android:text="📜 git log"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_review_diff"
@@ -246,7 +490,7 @@
         android:paddingBottom="5dp"
         android:text="⚡ Review Diff"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_commit_push"
@@ -262,7 +506,7 @@
         android:paddingBottom="5dp"
         android:text="🚀 Commit &amp; Push"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_create_pr"
@@ -278,7 +522,7 @@
         android:paddingBottom="5dp"
         android:text="🔀 Create PR"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_git_pull"
@@ -294,7 +538,7 @@
         android:paddingBottom="5dp"
         android:text="⬇️ git pull"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_actions_ci"
@@ -310,7 +554,7 @@
         android:paddingBottom="5dp"
         android:text="⚙️ GitHub Actions"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
       <TextView
         android:id="@+id/chip_repo_tour"
@@ -326,21 +570,136 @@
         android:paddingBottom="5dp"
         android:text="🤖 Repo Tour"
         android:textColor="@color/chip_text"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
     </LinearLayout>
   </HorizontalScrollView>
 
-  <!-- Input Field -->
-  <EditText android:id="@+id/input"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:hint="Ask Antigravity or type git instruction..." android:maxLines="3"/>
+  <!-- Unified OpenCode Pill Composer Bar -->
+  <LinearLayout
+    android:id="@+id/composer_bar"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingTop="2dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="10dp">
 
-  <!-- Buttons: Send, Stop, Quick Git -->
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal">
-    <Button android:id="@+id/btn_send"
-      android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Send"/>
-    <Button android:id="@+id/btn_stop"
-      android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Stop"/>
+    <LinearLayout
+      android:id="@+id/composer_card"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@drawable/bg_composer_card"
+      android:orientation="vertical">
+
+      <EditText
+        android:id="@+id/input"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@null"
+        android:hint="Ask Antigravity…"
+        android:inputType="textCapSentences|textMultiLine"
+        android:maxLines="6"
+        android:paddingStart="18dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="4dp"
+        android:textColor="@color/on_background"
+        android:textColorHint="@color/text_tertiary"
+        android:textSize="15sp" />
+
+      <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+          android:id="@+id/btn_palette"
+          android:layout_width="38dp"
+          android:layout_height="38dp"
+          android:background="@drawable/bg_chip"
+          android:clickable="true"
+          android:contentDescription="Command palette"
+          android:focusable="true"
+          android:gravity="center"
+          android:text="⌘"
+          android:textColor="@color/primary"
+          android:textSize="16sp" />
+
+        <TextView
+          android:id="@+id/btn_git_quick"
+          android:layout_width="38dp"
+          android:layout_height="38dp"
+          android:layout_marginStart="5dp"
+          android:background="@drawable/bg_chip"
+          android:clickable="true"
+          android:contentDescription="Git tools"
+          android:focusable="true"
+          android:gravity="center"
+          android:text="⎇"
+          android:textColor="@color/primary"
+          android:textSize="16sp" />
+
+        <View
+          android:layout_width="0dp"
+          android:layout_height="1dp"
+          android:layout_weight="1" />
+
+        <TextView
+          android:id="@+id/chip_mode"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:background="@drawable/bg_chip"
+          android:clickable="true"
+          android:focusable="true"
+          android:maxLines="1"
+          android:paddingStart="10dp"
+          android:paddingTop="6dp"
+          android:paddingEnd="10dp"
+          android:paddingBottom="6dp"
+          android:text="accept-edits"
+          android:textColor="@color/git_clean_green"
+          android:textSize="11sp" />
+
+        <TextView
+          android:id="@+id/chip_model"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="5dp"
+          android:layout_marginEnd="6dp"
+          android:background="@drawable/bg_chip"
+          android:clickable="true"
+          android:ellipsize="middle"
+          android:focusable="true"
+          android:maxLines="1"
+          android:maxWidth="130dp"
+          android:paddingStart="10dp"
+          android:paddingTop="6dp"
+          android:paddingEnd="10dp"
+          android:paddingBottom="6dp"
+          android:text="model ▾"
+          android:textColor="@color/primary"
+          android:textSize="11sp" />
+
+        <TextView
+          android:id="@+id/btn_send"
+          android:layout_width="40dp"
+          android:layout_height="40dp"
+          android:background="@drawable/bg_send"
+          android:clickable="true"
+          android:contentDescription="Send"
+          android:focusable="true"
+          android:gravity="center"
+          android:text="↑"
+          android:textColor="@color/on_primary"
+          android:textSize="19sp"
+          android:textStyle="bold" />
+      </LinearLayout>
+    </LinearLayout>
   </LinearLayout>
 </LinearLayout>
