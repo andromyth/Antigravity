@@ -20,6 +20,22 @@ data class GithubRun(
   val htmlUrl: String?,
   val createdAt: String?
 )
+data class GithubPr(
+  val number: Long,
+  val title: String,
+  val state: String,
+  val htmlUrl: String?,
+  val user: String?,
+  val headBranch: String?,
+  val baseBranch: String?
+)
+data class GithubIssue(
+  val number: Long,
+  val title: String,
+  val state: String,
+  val htmlUrl: String?,
+  val user: String?
+)
 
 class GithubApiException(code: Int, body: String) : Exception("$code ${body.take(600)}")
 
@@ -112,6 +128,65 @@ class GithubApi(private val client: OkHttpClient, private val token: String) {
       val body = response.body?.string().orEmpty()
       if (!response.isSuccessful) throw GithubApiException(response.code, body)
       Unit
+    }
+  }
+
+  suspend fun listPullRequests(owner: String, repo: String): List<GithubPr> = withContext(Dispatchers.IO) {
+    val url = repos(owner, repo, "pulls")
+      .addQueryParameter("state", "open")
+      .addQueryParameter("per_page", "20")
+      .build()
+    val request = builder(url).get().build()
+    client.newCall(request).execute().use { response ->
+      val body = response.body?.string().orEmpty()
+      if (!response.isSuccessful) throw GithubApiException(response.code, body)
+      val arr = JSONArray(body)
+      (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        GithubPr(
+          number = o.optLong("number"),
+          title = o.optString("title", ""),
+          state = o.optString("state", ""),
+          htmlUrl = o.stringOrNull("html_url"),
+          user = o.optJSONObject("user")?.stringOrNull("login"),
+          headBranch = o.optJSONObject("head")?.stringOrNull("ref"),
+          baseBranch = o.optJSONObject("base")?.stringOrNull("ref")
+        )
+      }
+    }
+  }
+
+  suspend fun listIssues(owner: String, repo: String): List<GithubIssue> = withContext(Dispatchers.IO) {
+    val url = repos(owner, repo, "issues")
+      .addQueryParameter("state", "open")
+      .addQueryParameter("per_page", "20")
+      .build()
+    val request = builder(url).get().build()
+    client.newCall(request).execute().use { response ->
+      val body = response.body?.string().orEmpty()
+      if (!response.isSuccessful) throw GithubApiException(response.code, body)
+      val arr = JSONArray(body)
+      (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        if (o.has("pull_request")) return@mapNotNull null // filter out PRs
+        GithubIssue(
+          number = o.optLong("number"),
+          title = o.optString("title", ""),
+          state = o.optString("state", ""),
+          htmlUrl = o.stringOrNull("html_url"),
+          user = o.optJSONObject("user")?.stringOrNull("login")
+        )
+      }
+    }
+  }
+
+  suspend fun getRepo(owner: String, repo: String): JSONObject = withContext(Dispatchers.IO) {
+    val url = repos(owner, repo).build()
+    val request = builder(url).get().build()
+    client.newCall(request).execute().use { response ->
+      val body = response.body?.string().orEmpty()
+      if (!response.isSuccessful) throw GithubApiException(response.code, body)
+      JSONObject(body)
     }
   }
 }

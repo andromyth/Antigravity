@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical"
+  android:padding="16dp">
+
+  <!-- Repo info banner -->
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_git_bar"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="10dp">
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:orientation="vertical">
+
+      <TextView
+        android:id="@+id/dialog_repo_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Repository"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/dialog_repo_remote"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:alpha="0.75"
+        android:ellipsize="middle"
+        android:singleLine="true"
+        android:text="Local workspace"
+        android:textSize="11sp" />
+    </LinearLayout>
+
+    <Button
+      android:id="@+id/btn_dialog_open_web"
+      android:layout_width="wrap_content"
+      android:layout_height="36dp"
+      android:paddingLeft="10dp"
+      android:paddingRight="10dp"
+      android:text="GitHub ↗"
+      android:textSize="11sp"
+      android:visibility="gone" />
+  </LinearLayout>
+
+  <!-- Tools segment buttons -->
+  <HorizontalScrollView
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp"
+    android:layout_marginBottom="8dp"
+    android:scrollbars="none">
+
+    <LinearLayout
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:orientation="horizontal">
+
+      <Button
+        android:id="@+id/btn_tool_status"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:text="Status &amp; Diff"
+        android:textSize="11sp" />
+
+      <Button
+        android:id="@+id/btn_tool_log"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_marginStart="4dp"
+        android:text="Commits Log"
+        android:textSize="11sp" />
+
+      <Button
+        android:id="@+id/btn_tool_branches"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_marginStart="4dp"
+        android:text="Branches"
+        android:textSize="11sp" />
+
+      <Button
+        android:id="@+id/btn_tool_actions"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_marginStart="4dp"
+        android:text="Actions / CI"
+        android:textSize="11sp" />
+
+      <Button
+        android:id="@+id/btn_tool_terminal"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_marginStart="4dp"
+        android:text="Git Terminal"
+        android:textSize="11sp" />
+    </LinearLayout>
+  </HorizontalScrollView>
+
+  <!-- Optional Git Command Input (for terminal mode) -->
+  <LinearLayout
+    android:id="@+id/terminal_input_row"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:visibility="gone">
+
+    <TextView
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:paddingEnd="6dp"
+      android:text="git"
+      android:textStyle="bold" />
+
+    <EditText
+      android:id="@+id/et_git_command"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:hint="status / checkout / stash / push"
+      android:inputType="textNoSuggestions"
+      android:singleLine="true"
+      android:textSize="13sp" />
+
+    <Button
+      android:id="@+id/btn_git_run"
+      android:layout_width="wrap_content"
+      android:layout_height="38dp"
+      android:text="Run"
+      android:textSize="11sp" />
+  </LinearLayout>
+
+  <!-- Tool output display -->
+  <ScrollView
+    android:layout_width="match_parent"
+    android:layout_height="220dp"
+    android:layout_marginTop="6dp"
+    android:background="@drawable/bg_tool_bubble"
+    android:padding="8dp">
+
+    <TextView
+      android:id="@+id/dialog_tool_output"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:fontFamily="monospace"
+      android:text="Loading git information..."
+      android:textColor="@color/on_background"
+      android:textIsSelectable="true"
+      android:textSize="12sp" />
+  </ScrollView>
+
+  <!-- Action buttons row -->
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="10dp"
+    android:gravity="end"
+    android:orientation="horizontal">
+
+    <Button
+      android:id="@+id/btn_dialog_ai_review"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:text="Review in Chat"
+      android:textSize="12sp" />
+
+    <Button
+      android:id="@+id/btn_dialog_copy"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="6dp"
+      android:text="Copy"
+      android:textSize="12sp" />
+
+    <Button
+      android:id="@+id/btn_dialog_close"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="6dp"
+      android:text="Close"
+      android:textSize="12sp" />
+  </LinearLayout>
+</LinearLayout>

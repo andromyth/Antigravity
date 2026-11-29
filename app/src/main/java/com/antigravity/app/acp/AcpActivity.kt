@@ -4,7 +4,10 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.text.method.LinkMovementMethod
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -19,13 +22,22 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.antigravity.app.R
+import com.antigravity.app.data.GithubApi
+import com.antigravity.app.data.defaultClient
+import com.antigravity.app.github.GithubActivity
+import com.antigravity.app.github.GitRepoHelper
+import com.antigravity.app.github.GitRepoInfo
 import com.antigravity.app.sandbox.Debian
+import com.antigravity.app.util.Markdown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
@@ -49,6 +61,16 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var btnNew: Button
   private lateinit var btnSetup: Button
   private lateinit var btnClear: Button
+
+  // Git & GitHub Toolbar
+  private lateinit var gitRepoBar: LinearLayout
+  private lateinit var tvRepoName: TextView
+  private lateinit var tvGitBranch: TextView
+  private lateinit var tvGitStatus: TextView
+  private lateinit var btnGitTools: Button
+
+  // Chat stream views
+  private lateinit var chatContainer: LinearLayout
   private lateinit var messages: TextView
   private lateinit var thoughts: TextView
   private lateinit var activityMessages: TextView
@@ -59,9 +81,16 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var tabThinking: Button
   private lateinit var tabActivity: Button
   private var activeTab = "chat"
+
+  // Input & Send
   private lateinit var input: EditText
   private lateinit var btnSend: Button
   private lateinit var btnStop: Button
+
+  // Active AI message bubble tracking for live streaming
+  private var activeAiBubbleView: View? = null
+  private var activeAiTextView: TextView? = null
+  private val activeAiBuffer = StringBuilder()
 
   private var connected = false
   private var working = false
@@ -73,8 +102,10 @@ class AcpActivity : AppCompatActivity() {
   private var contextSize: Long? = null
   private var permissionDialog: AlertDialog? = null
   private var permissionResolver: ((JSONObject) -> Unit)? = null
+  private var currentGitInfo: GitRepoInfo? = null
 
   private val prefs by lazy { getSharedPreferences("acp_settings", Context.MODE_PRIVATE) }
+  private val ghPrefs by lazy { getSharedPreferences("github_settings", Context.MODE_PRIVATE) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -91,13 +122,24 @@ class AcpActivity : AppCompatActivity() {
     btnConnect = findViewById(R.id.btn_connect)
     btnConnectionSettings = findViewById(R.id.btn_connection_settings)
     connectionPanel = findViewById(R.id.connection_panel)
+
+    // Git Repo Bar
+    gitRepoBar = findViewById(R.id.git_repo_bar)
+    tvRepoName = findViewById(R.id.tv_repo_name)
+    tvGitBranch = findViewById(R.id.tv_git_branch)
+    tvGitStatus = findViewById(R.id.tv_git_status)
+    btnGitTools = findViewById(R.id.btn_git_tools)
+
     btnConnectionSettings.setOnClickListener {
       connectionPanel.visibility = if (connectionPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
       refreshUi()
     }
+
     btnNew = findViewById(R.id.btn_new)
     btnSetup = findViewById(R.id.btn_setup)
     btnClear = findViewById(R.id.btn_clear)
+
+    chatContainer = findViewById(R.id.chat_container)
     messages = findViewById(R.id.messages)
     thoughts = findViewById(R.id.thoughts)
     activityMessages = findViewById(R.id.activity_messages)
@@ -111,6 +153,7 @@ class AcpActivity : AppCompatActivity() {
     tabThinking.setOnClickListener { showTab("thinking") }
     tabActivity.setOnClickListener { showTab("activity") }
     showTab("chat")
+
     input = findViewById(R.id.input)
     btnSend = findViewById(R.id.btn_send)
     btnStop = findViewById(R.id.btn_stop)
@@ -119,6 +162,7 @@ class AcpActivity : AppCompatActivity() {
     port.setText(prefs.getString("port", "8765"))
     apiKey.setText(prefs.getString("api_key", ""))
     cwd.setText(intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/data/data/com.termux/files/home"))
+
     val savedCwd = cwd.text.toString().trim()
     val usesDebianWorkspace = savedCwd == "/root/project" || savedCwd.startsWith("/root/project/")
     local.isChecked = intent.getBooleanExtra("local_debian", prefs.getBoolean("local_debian", false) || usesDebianWorkspace)
@@ -140,27 +184,37 @@ class AcpActivity : AppCompatActivity() {
       thinkingLog.setLength(0)
       activityLog.setLength(0)
       streamMode = ""
+      chatContainer.removeAllViews()
+      finalizeAiBubble()
       flush()
     }
+
     btnSend.setOnClickListener {
       val text = input.text.toString().trim()
       if (text.isEmpty() || !connected || working) return@setOnClickListener
       input.text.clear()
-      appendChatLine("You: $text")
+      addUserMessageBubble(text)
       working = true
       refreshUi()
       lifecycleScope.launch(Dispatchers.IO) {
         try {
           engine.prompt(text)
         } catch (e: Exception) {
-          runOnUiThread { appendLine("[error] ${e.message}"); working = false; refreshUi() }
+          runOnUiThread {
+            appendLine("[error] ${e.message}")
+            finalizeAiBubble()
+            working = false
+            refreshUi()
+          }
         }
       }
     }
+
     btnStop.setOnClickListener {
       resolvePermission(cancelledOutcome())
       engine.cancel()
       working = false
+      finalizeAiBubble()
       appendLine("[cancelled]")
       refreshUi()
     }
@@ -182,13 +236,384 @@ class AcpActivity : AppCompatActivity() {
       override fun onNothingSelected(parent: AdapterView<*>?) = Unit
     }
 
+    setupGitRepoFeatures()
+    refreshGitInfo()
     refreshUi()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    refreshGitInfo()
   }
 
   override fun onDestroy() {
     resolvePermission(cancelledOutcome())
     engine.close()
     super.onDestroy()
+  }
+
+  private fun setupGitRepoFeatures() {
+    btnGitTools.setOnClickListener { showGitToolsDialog("status") }
+    gitRepoBar.setOnClickListener { showGitToolsDialog("status") }
+
+    // Quick Action Chips
+    findViewById<View>(R.id.chip_git_status)?.setOnClickListener {
+      runDirectGitCommand("status --short")
+    }
+    findViewById<View>(R.id.chip_git_diff)?.setOnClickListener {
+      showGitToolsDialog("status")
+    }
+    findViewById<View>(R.id.chip_git_log)?.setOnClickListener {
+      showGitToolsDialog("log")
+    }
+    findViewById<View>(R.id.chip_review_diff)?.setOnClickListener {
+      setPromptOrSend("Please review our uncommitted changes in git diff. Summarize key modifications, point out any bugs or code quality issues, and suggest improvements.")
+    }
+    findViewById<View>(R.id.chip_commit_push)?.setOnClickListener {
+      setPromptOrSend("Please stage relevant modified files, draft a clear commit message adhering to Conventional Commits, commit the changes, and push to the remote branch.")
+    }
+    findViewById<View>(R.id.chip_create_pr)?.setOnClickListener {
+      setPromptOrSend("Please prepare a detailed GitHub Pull Request for this branch: include a clear title, problem summary, list of changes, and verification steps.")
+    }
+    findViewById<View>(R.id.chip_git_pull)?.setOnClickListener {
+      setPromptOrSend("Please run git pull to synchronize with the remote branch and check if there are any merge conflicts.")
+    }
+    findViewById<View>(R.id.chip_actions_ci)?.setOnClickListener {
+      showGitToolsDialog("actions")
+    }
+    findViewById<View>(R.id.chip_repo_tour)?.setOnClickListener {
+      setPromptOrSend("Please provide an architectural overview of this repository: directory structure, key components, frameworks used, and how to build and test the project.")
+    }
+  }
+
+  private fun setPromptOrSend(prompt: String) {
+    input.setText(prompt)
+    input.setSelection(prompt.length)
+    input.requestFocus()
+    if (connected && !working) {
+      Toast.makeText(this, "Prompt ready. Tap Send to dispatch to agent.", Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  private fun refreshGitInfo() {
+    val selectedCwd = cwd.text.toString().trim()
+    val basic = GitRepoHelper.inspect(this, selectedCwd)
+    currentGitInfo = basic
+
+    if (!basic.isRepo) {
+      tvRepoName.text = "📁 ${basic.repoName}"
+      tvGitBranch.text = "no git repo"
+      tvGitStatus.text = "● init/clone"
+      tvGitStatus.setTextColor(getColor(R.color.git_dirty_amber))
+      return
+    }
+
+    tvRepoName.text = if (basic.hasGitHubRemote) "GitHub: ${basic.githubSlug}" else "📁 ${basic.repoName}"
+    tvGitBranch.text = "⎇ ${basic.branch ?: "main"}"
+
+    lifecycleScope.launch {
+      val live = GitRepoHelper.getLiveGitStatus(this@AcpActivity, selectedCwd)
+      currentGitInfo = live
+      tvGitBranch.text = "⎇ ${live.branch ?: "main"}"
+      if (live.isClean) {
+        tvGitStatus.text = "● Clean"
+        tvGitStatus.setTextColor(getColor(R.color.git_clean_green))
+      } else {
+        tvGitStatus.text = "● ${live.modifiedCount + live.untrackedCount} changed"
+        tvGitStatus.setTextColor(getColor(R.color.git_dirty_amber))
+      }
+    }
+  }
+
+  private fun runDirectGitCommand(gitArgs: String) {
+    val selectedCwd = cwd.text.toString().trim()
+    lifecycleScope.launch {
+      val res = GitRepoHelper.runGitCommand(this@AcpActivity, selectedCwd, gitArgs)
+      val output = res.second.ifBlank { "(empty output)" }
+      addToolCard("git $gitArgs (exit ${res.first})", output)
+      refreshGitInfo()
+    }
+  }
+
+  /**
+   * Adds the user's command to the chat in a Yellow Box aligned to the right.
+   */
+  private fun addUserMessageBubble(commandText: String) {
+    if (streamMode.isNotEmpty()) chatLog.append("\n")
+    streamMode = ""
+    chatLog.append("You: ").append(commandText).append("\n")
+
+    val view = layoutInflater.inflate(R.layout.item_chat_user, chatContainer, false)
+    val tvText = view.findViewById<TextView>(R.id.tv_user_text)
+    val tvTime = view.findViewById<TextView>(R.id.tv_user_time)
+
+    tvText.text = commandText
+    val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
+    tvTime.text = sdf.format(Date())
+
+    chatContainer.addView(view)
+    chatScroll.post { chatScroll.smoothScrollTo(0, chatContainer.bottom) }
+  }
+
+  /**
+   * Appends streaming AI response chunk to the Blue Box aligned to the left.
+   */
+  private fun appendAiText(chunk: String) {
+    if (chunk.isEmpty()) return
+    activeAiBuffer.append(chunk)
+    chatLog.append(chunk)
+
+    if (activeAiTextView == null) {
+      val view = layoutInflater.inflate(R.layout.item_chat_ai, chatContainer, false)
+      val tvText = view.findViewById<TextView>(R.id.tv_ai_text)
+      val tvModel = view.findViewById<TextView>(R.id.tv_ai_model)
+      val btnCopy = view.findViewById<TextView>(R.id.btn_ai_copy)
+
+      val modelName = modelChoices.getOrNull(modelSpinner.selectedItemPosition)?.name
+        ?: engine.session?.currentModel
+      if (!modelName.isNullOrBlank()) {
+        tvModel.text = "· $modelName"
+      }
+
+      btnCopy.setOnClickListener {
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("AI response", tvText.text))
+        Toast.makeText(this, "Copied response to clipboard", Toast.LENGTH_SHORT).show()
+      }
+
+      tvText.text = activeAiBuffer.toString()
+      chatContainer.addView(view)
+      activeAiBubbleView = view
+      activeAiTextView = tvText
+    } else {
+      activeAiTextView?.text = activeAiBuffer.toString()
+    }
+
+    chatScroll.post { chatScroll.smoothScrollTo(0, chatContainer.bottom) }
+  }
+
+  /**
+   * Finalizes the current AI blue bubble by parsing Markdown and setting up click handlers.
+   */
+  private fun finalizeAiBubble() {
+    val tv = activeAiTextView
+    if (tv != null) {
+      val full = activeAiBuffer.toString()
+      if (full.isNotEmpty()) {
+        try {
+          tv.text = Markdown.toSpan(full)
+          tv.movementMethod = LinkMovementMethod.getInstance()
+        } catch (_: Exception) {
+          tv.text = full
+        }
+      }
+    }
+    activeAiBubbleView = null
+    activeAiTextView = null
+    activeAiBuffer.setLength(0)
+  }
+
+  /**
+   * Adds a compact tool or git action execution card into the chat transcript.
+   */
+  private fun addToolCard(title: String, detail: String?) {
+    val view = layoutInflater.inflate(R.layout.item_chat_tool, chatContainer, false)
+    val tvTitle = view.findViewById<TextView>(R.id.tv_tool_title)
+    val tvDetail = view.findViewById<TextView>(R.id.tv_tool_detail)
+
+    tvTitle.text = title
+    if (!detail.isNullOrBlank()) {
+      tvDetail.text = detail
+      tvDetail.visibility = View.VISIBLE
+    }
+
+    chatContainer.addView(view)
+    chatScroll.post { chatScroll.smoothScrollTo(0, chatContainer.bottom) }
+  }
+
+  private fun showGitToolsDialog(initialTab: String = "status") {
+    val selectedCwd = cwd.text.toString().trim()
+    val info = currentGitInfo ?: GitRepoHelper.inspect(this, selectedCwd)
+
+    val view = layoutInflater.inflate(R.layout.dialog_git_tools, null)
+    val tvRepoName = view.findViewById<TextView>(R.id.dialog_repo_name)
+    val tvRepoRemote = view.findViewById<TextView>(R.id.dialog_repo_remote)
+    val btnOpenWeb = view.findViewById<Button>(R.id.btn_dialog_open_web)
+    val tvOutput = view.findViewById<TextView>(R.id.dialog_tool_output)
+
+    val btnStatus = view.findViewById<Button>(R.id.btn_tool_status)
+    val btnLog = view.findViewById<Button>(R.id.btn_tool_log)
+    val btnBranches = view.findViewById<Button>(R.id.btn_tool_branches)
+    val btnActions = view.findViewById<Button>(R.id.btn_tool_actions)
+    val btnTerminal = view.findViewById<Button>(R.id.btn_tool_terminal)
+
+    val terminalRow = view.findViewById<LinearLayout>(R.id.terminal_input_row)
+    val etGitCmd = view.findViewById<EditText>(R.id.et_git_command)
+    val btnGitRun = view.findViewById<Button>(R.id.btn_git_run)
+
+    val btnAiReview = view.findViewById<Button>(R.id.btn_dialog_ai_review)
+    val btnCopy = view.findViewById<Button>(R.id.btn_dialog_copy)
+    val btnClose = view.findViewById<Button>(R.id.btn_dialog_close)
+
+    tvRepoName.text = "📁 ${info.repoName} (⎇ ${info.branch ?: "main"})"
+    tvRepoRemote.text = if (info.hasGitHubRemote) "GitHub: ${info.githubSlug}" else (info.remoteUrl ?: "Local: ${info.cwd}")
+
+    if (info.hasGitHubRemote && info.githubWebUrl != null) {
+      btnOpenWeb.visibility = View.VISIBLE
+      btnOpenWeb.setOnClickListener {
+        runCatching {
+          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.githubWebUrl)))
+        }.onFailure {
+          Toast.makeText(this, "Could not open browser", Toast.LENGTH_SHORT).show()
+        }
+      }
+    }
+
+    var currentContent = ""
+    val dialog = AlertDialog.Builder(this)
+      .setTitle("Git & GitHub Tools")
+      .setView(view)
+      .create()
+
+    fun loadStatusDiff() {
+      terminalRow.visibility = View.GONE
+      tvOutput.text = "Fetching git status and diff..."
+      lifecycleScope.launch {
+        val diff = GitRepoHelper.getGitDiff(this@AcpActivity, selectedCwd)
+        val statusRes = GitRepoHelper.getLiveGitStatus(this@AcpActivity, selectedCwd)
+        val summary = buildString {
+          append("=== GIT STATUS ===\n")
+          append(if (statusRes.isClean) "Working directory clean.\n" else statusRes.rawStatus + "\n")
+          append("\n=== GIT DIFF (HEAD) ===\n")
+          append(diff)
+        }
+        currentContent = summary
+        tvOutput.text = summary
+      }
+    }
+
+    fun loadLog() {
+      terminalRow.visibility = View.GONE
+      tvOutput.text = "Loading recent commits..."
+      lifecycleScope.launch {
+        val log = GitRepoHelper.getGitLog(this@AcpActivity, selectedCwd, 15)
+        currentContent = log
+        tvOutput.text = log
+      }
+    }
+
+    fun loadBranches() {
+      terminalRow.visibility = View.GONE
+      tvOutput.text = "Loading branches..."
+      lifecycleScope.launch {
+        val branches = GitRepoHelper.getGitBranches(this@AcpActivity, selectedCwd)
+        currentContent = branches
+        tvOutput.text = branches
+      }
+    }
+
+    fun loadActions() {
+      terminalRow.visibility = View.GONE
+      val pat = ghPrefs.getString("pat", null)
+      if (pat.isNullOrBlank()) {
+        tvOutput.text = "No GitHub PAT saved.\n\nTo view and dispatch GitHub Actions workflows, save a token in GitHub Actions (PAT) screen."
+        btnAiReview.text = "Open GitHub PAT"
+        btnAiReview.setOnClickListener {
+          dialog.dismiss()
+          startActivity(Intent(this@AcpActivity, GithubActivity::class.java))
+        }
+        return
+      }
+
+      val owner = info.githubOwner
+      val repo = info.githubRepo
+      if (owner.isNullOrBlank() || repo.isNullOrBlank()) {
+        tvOutput.text = "This repository does not have a GitHub remote origin URL configured."
+        return
+      }
+
+      tvOutput.text = "Fetching GitHub Actions workflow runs for $owner/$repo..."
+      lifecycleScope.launch {
+        try {
+          val api = GithubApi(defaultClient(), pat.trim())
+          val runs = api.listRuns(owner, repo)
+          if (runs.isEmpty()) {
+            tvOutput.text = "No recent GitHub Actions workflow runs found for $owner/$repo."
+            currentContent = tvOutput.text.toString()
+          } else {
+            val sb = StringBuilder("Recent GitHub Actions Runs for $owner/$repo:\n\n")
+            runs.forEach { r ->
+              val icon = when (r.conclusion) {
+                "success" -> "✔"
+                "failure" -> "✖"
+                "cancelled" -> "⊘"
+                else -> if (r.status == "in_progress") "⏳" else "●"
+              }
+              sb.append("$icon #${r.id} ${r.name ?: "workflow"}\n")
+              sb.append("   Status: ${r.status}${if (!r.conclusion.isNullOrBlank()) " (${r.conclusion})" else ""}\n")
+              if (!r.createdAt.isNullOrBlank()) sb.append("   Date: ${r.createdAt}\n")
+              if (!r.htmlUrl.isNullOrBlank()) sb.append("   URL: ${r.htmlUrl}\n")
+              sb.append("\n")
+            }
+            currentContent = sb.toString()
+            tvOutput.text = currentContent
+          }
+        } catch (e: Exception) {
+          tvOutput.text = "GitHub API Error: ${e.message}"
+        }
+      }
+    }
+
+    fun loadTerminal() {
+      terminalRow.visibility = View.VISIBLE
+      tvOutput.text = "Type a git command above and tap Run (e.g. status, checkout -b new-branch, log -3)."
+      btnGitRun.setOnClickListener {
+        val cmd = etGitCmd.text.toString().trim()
+        if (cmd.isBlank()) return@setOnClickListener
+        tvOutput.text = "Running: git $cmd ..."
+        lifecycleScope.launch {
+          val (code, out) = GitRepoHelper.runGitCommand(this@AcpActivity, selectedCwd, cmd)
+          val result = "Command: git $cmd (exit code $code)\n\n${out.ifBlank { "(empty output)" }}"
+          currentContent = result
+          tvOutput.text = result
+          refreshGitInfo()
+        }
+      }
+    }
+
+    btnStatus.setOnClickListener { loadStatusDiff() }
+    btnLog.setOnClickListener { loadLog() }
+    btnBranches.setOnClickListener { loadBranches() }
+    btnActions.setOnClickListener { loadActions() }
+    btnTerminal.setOnClickListener { loadTerminal() }
+
+    btnAiReview.setOnClickListener {
+      if (currentContent.isNotBlank()) {
+        val prompt = "Please review this git information for repository ${info.repoName}:\n\n${currentContent.take(1800)}"
+        setPromptOrSend(prompt)
+        dialog.dismiss()
+      } else {
+        Toast.makeText(this, "No content to review", Toast.LENGTH_SHORT).show()
+      }
+    }
+
+    btnCopy.setOnClickListener {
+      val cm = getSystemService(ClipboardManager::class.java)
+      cm.setPrimaryClip(ClipData.newPlainText("Git output", tvOutput.text))
+      Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+    }
+
+    btnClose.setOnClickListener { dialog.dismiss() }
+
+    when (initialTab) {
+      "log" -> loadLog()
+      "branches" -> loadBranches()
+      "actions" -> loadActions()
+      "terminal" -> loadTerminal()
+      else -> loadStatusDiff()
+    }
+
+    dialog.show()
   }
 
   private fun connect() {
@@ -286,6 +711,7 @@ class AcpActivity : AppCompatActivity() {
         connectionPanel.visibility = View.GONE
         populateSpinners(session)
         appendLine("Connected. Session ${session.id}")
+        refreshGitInfo()
         refreshUi()
       } catch (e: Exception) {
         connected = false
@@ -307,6 +733,7 @@ class AcpActivity : AppCompatActivity() {
     streamMode = ""
     usedTokens = null
     contextSize = null
+    finalizeAiBubble()
     appendLine("[disconnected]")
     refreshUi()
   }
@@ -342,6 +769,7 @@ class AcpActivity : AppCompatActivity() {
         val kind = event.kind ?: "tool"
         appendLine("[${kind}] ${event.title}")
         event.detail?.let { appendLine(it) }
+        addToolCard("⚙️ [${kind}] ${event.title}", event.detail)
       }
       is AcpEvent.ToolUpdate -> {
         val head = "[${event.status ?: "update"}]"
@@ -375,11 +803,14 @@ class AcpActivity : AppCompatActivity() {
       is AcpEvent.PromptDone -> {
         appendLine("---")
         working = false
+        finalizeAiBubble()
+        refreshGitInfo()
         refreshUi()
       }
       is AcpEvent.Error -> {
         appendLine("[error] ${event.message}")
         working = false
+        finalizeAiBubble()
         refreshUi()
       }
     }
@@ -406,20 +837,17 @@ class AcpActivity : AppCompatActivity() {
 
   private fun appendStream(kind: String, text: String) {
     if (text.isEmpty()) return
-    val target = if (kind == "thought") thinkingLog else chatLog
-    if (streamMode != kind) {
-      if (streamMode.isNotEmpty()) target.append("\n")
-      streamMode = kind
+    if (kind == "thought") {
+      val target = thinkingLog
+      if (streamMode != kind) {
+        if (streamMode.isNotEmpty()) target.append("\n")
+        streamMode = kind
+      }
+      target.append(text)
+      flush()
+    } else {
+      appendAiText(text)
     }
-    target.append(text)
-    flush()
-  }
-
-  private fun appendChatLine(line: String) {
-    if (streamMode.isNotEmpty()) chatLog.append("\n")
-    streamMode = ""
-    chatLog.append(line).append("\n")
-    flush()
   }
 
   private fun appendLine(line: String) {
@@ -444,13 +872,12 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun flush() {
-    messages.text = chatLog.toString()
     thoughts.text = thinkingLog.toString()
     activityMessages.text = activityLog.toString()
     when (activeTab) {
       "thinking" -> thinkingScroll.smoothScrollTo(0, thoughts.bottom)
       "activity" -> activityScroll.smoothScrollTo(0, activityMessages.bottom)
-      else -> chatScroll.smoothScrollTo(0, messages.bottom)
+      else -> chatScroll.smoothScrollTo(0, chatContainer.bottom)
     }
   }
 

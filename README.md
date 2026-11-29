@@ -138,7 +138,11 @@ private on-device workspace. Repositories are stored under the app's
 environment when needed, uses the saved GitHub PAT for authenticated HTTPS
 clones when available, and opens the cloned project in the official ACP engine.
 
-The ACP chat screen separates **Chat**, **Thinking**, and **Activity** streams.
+The ACP chat screen separates **Chat**, **Thinking**, and **Activity** streams:
+- **Chatbox Bubble UI:** User commands appear on the **right in a yellow box** with timestamps, while AI responses stream live on the **left in a blue box** with Markdown formatting and 1-tap copy.
+- **GitHub & Git Workspace Bar:** Automatically detects Git repositories, current branch, and clean/modified status.
+- **Git & GitHub Tools Dialog:** View live git status, diff viewer with AI review, recent commit logs, branches, GitHub Actions runs, and an interactive Git terminal.
+- **Quick Action Chips:** 1-tap shortcuts right above the chat input for `git status`, `git diff`, `git log`, `Review Diff`, `Commit & Push`, `Create PR`, `git pull`, `GitHub Actions`, and `Repo Tour`.
 Connection details are collapsible so the connected experience stays focused
 on the conversation; model and mode controls remain available above the
 transcript. Projects created or cloned in the app use the local Debian engine,
@@ -196,6 +200,7 @@ app/src/main/java/com/antigravity/app/
   acp/AcpTransport.kt          localhost socket transport
   acp/ProcessTransport.kt      local Debian agy stdin/stdout transport
   github/GithubActivity.kt     GitHub PAT / workflow dispatch UI
+  github/GitRepoHelper.kt      Git workspace inspector, diff/log/status, GitHub helper
   data/GithubApi.kt            GitHub REST client (verify, workflows, runs, dispatch)
   sandbox/DebianActivity.kt    Debian install/probe/test UI
   sandbox/Debian.kt            proot install, rootfs download, apt bootstrap
