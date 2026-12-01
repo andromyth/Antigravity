@@ -30,6 +30,8 @@ data class StoredAcpSession(
   var cwd: String,
   var model: String? = null,
   var mode: String? = null,
+  var effort: String? = null,
+  val extraOptions: MutableMap<String, String> = mutableMapOf(),
   var usedTokens: Long? = null,
   var contextSize: Long? = null,
   var updatedAt: Long = System.currentTimeMillis(),
@@ -146,6 +148,10 @@ object AcpSessionStore {
       put("cwd", s.cwd)
       s.model?.let { put("model", it) }
       s.mode?.let { put("mode", it) }
+      s.effort?.let { put("effort", it) }
+      if (s.extraOptions.isNotEmpty()) {
+        put("extraOptions", JSONObject(s.extraOptions as Map<*, *>))
+      }
       s.usedTokens?.let { put("usedTokens", it) }
       s.contextSize?.let { put("contextSize", it) }
       put("updatedAt", s.updatedAt)
@@ -172,6 +178,15 @@ object AcpSessionStore {
         expanded = o.optBoolean("expanded", false)
       ))
     }
+    val extraOptions = mutableMapOf<String, String>()
+    obj.optJSONObject("extraOptions")?.let { eo ->
+      val keys = eo.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val v = eo.optString(k).ifBlank { null }
+        if (v != null) extraOptions[k] = v
+      }
+    }
     return StoredAcpSession(
       id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
       acpSessionId = obj.optString("acpSessionId").ifBlank { null },
@@ -179,6 +194,8 @@ object AcpSessionStore {
       cwd = obj.optString("cwd"),
       model = obj.optString("model").ifBlank { null },
       mode = obj.optString("mode").ifBlank { null },
+      effort = obj.optString("effort").ifBlank { null },
+      extraOptions = extraOptions,
       usedTokens = if (obj.has("usedTokens") && !obj.isNull("usedTokens")) obj.optLong("usedTokens") else null,
       contextSize = if (obj.has("contextSize") && !obj.isNull("contextSize")) obj.optLong("contextSize") else null,
       updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),

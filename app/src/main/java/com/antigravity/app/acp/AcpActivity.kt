@@ -97,6 +97,7 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var btnPalette: TextView
   private lateinit var btnGitQuick: TextView
   private lateinit var chipMode: TextView
+  private lateinit var chipEffort: TextView
   private lateinit var chipModel: TextView
   private lateinit var btnSend: TextView
 
@@ -121,10 +122,15 @@ class AcpActivity : AppCompatActivity() {
 
   private var modelChoices: List<AcpChoice> = emptyList()
   private var modeChoices: List<AcpChoice> = emptyList()
+  private var effortChoices: List<AcpChoice> = emptyList()
+  private var extraOptions: List<AcpOption> = emptyList()
+  private var availableCommands: List<AcpCommand> = emptyList()
   private var selectedModelId: String? = null
   private var selectedModeId: String? = null
+  private var selectedEffortId: String? = null
   private var usedTokens: Long? = null
   private var contextSize: Long? = null
+  private var sessionCost: String? = null
 
   private var permissionResolver: ((JSONObject) -> Unit)? = null
   private var currentGitInfo: GitRepoInfo? = null
@@ -192,6 +198,7 @@ class AcpActivity : AppCompatActivity() {
     btnPalette = findViewById(R.id.btn_palette)
     btnGitQuick = findViewById(R.id.btn_git_quick)
     chipMode = findViewById(R.id.chip_mode)
+    chipEffort = findViewById(R.id.chip_effort)
     chipModel = findViewById(R.id.chip_model)
     btnSend = findViewById(R.id.btn_send)
   }
@@ -228,8 +235,10 @@ class AcpActivity : AppCompatActivity() {
     currentSession = loaded ?: StoredAcpSession(cwd = activeCwd)
     selectedModelId = currentSession.model
     selectedModeId = currentSession.mode
+    selectedEffortId = currentSession.effort
     usedTokens = currentSession.usedTokens
     contextSize = currentSession.contextSize
+    sessionCost = null
     needsContextSeed = currentSession.items.isNotEmpty()
     renderStoredSession()
   }
@@ -399,6 +408,12 @@ class AcpActivity : AppCompatActivity() {
       showModeSheet()
     }
     AppSheet.attachPress(chipMode)
+
+    chipEffort.setOnClickListener {
+      AppSheet.haptic(it)
+      showEffortSheet()
+    }
+    AppSheet.attachPress(chipEffort)
 
     chipModel.setOnClickListener {
       AppSheet.haptic(it)
@@ -692,7 +707,11 @@ class AcpActivity : AppCompatActivity() {
     syncTyping("thinking…")
 
     if (activeThoughtItem == null) {
-      val item = ChatItem(kind = ChatItemKind.THOUGHT, text = chunk, expanded = false)
+      val item = ChatItem(
+        kind = ChatItemKind.THOUGHT,
+        text = chunk,
+        expanded = prefs.getBoolean("expand_thinking", false)
+      )
       currentSession.items.add(item)
       val view = addThoughtBoxView(item, streaming = true)
       activeThoughtItem = item
@@ -985,11 +1004,13 @@ class AcpActivity : AppCompatActivity() {
     currentSession = StoredAcpSession(
       cwd = activeCwd,
       model = selectedModelId,
-      mode = selectedModeId
+      mode = selectedModeId,
+      effort = selectedEffortId
     )
     needsContextSeed = false
     usedTokens = null
     contextSize = null
+    sessionCost = null
     renderStoredSession()
     AcpSessionStore.save(this, currentSession)
 
@@ -1001,6 +1022,8 @@ class AcpActivity : AppCompatActivity() {
             resumeSessionId = null,
             preferredModel = selectedModelId,
             preferredMode = selectedModeId,
+            preferredEffort = selectedEffortId,
+            preferredOptions = currentSession.extraOptions,
             suppressReplayOnLoad = false
           )
         }.onSuccess { session ->
@@ -1020,8 +1043,10 @@ class AcpActivity : AppCompatActivity() {
     currentSession = reloaded
     selectedModelId = reloaded.model ?: selectedModelId
     selectedModeId = reloaded.mode ?: selectedModeId
+    selectedEffortId = reloaded.effort ?: selectedEffortId
     usedTokens = reloaded.usedTokens
     contextSize = reloaded.contextSize
+    sessionCost = null
     needsContextSeed = reloaded.items.isNotEmpty()
 
     if (reloaded.cwd.isNotBlank() && reloaded.cwd != cwd.text.toString().trim()) {
@@ -1038,6 +1063,8 @@ class AcpActivity : AppCompatActivity() {
             resumeSessionId = reloaded.acpSessionId,
             preferredModel = reloaded.model ?: selectedModelId,
             preferredMode = reloaded.mode ?: selectedModeId,
+            preferredEffort = reloaded.effort ?: selectedEffortId,
+            preferredOptions = reloaded.extraOptions,
             suppressReplayOnLoad = reloaded.items.isNotEmpty()
           )
         }.onSuccess { session ->
@@ -1063,6 +1090,10 @@ class AcpActivity : AppCompatActivity() {
       sheet.dismiss()
       showSessionsSheet()
     }
+    sheet.row("/", "Slash commands", "insert or run CLI commands (/plan, /compact, /btw…)", getColor(R.color.primary)) {
+      sheet.dismiss()
+      showSlashCommandsSheet()
+    }
     sheet.row("⎇", "Git & GitHub Tools", "diff, commits, branches, Actions CI, terminal", getColor(R.color.primary)) {
       sheet.dismiss()
       showGitToolsDialog("status")
@@ -1071,9 +1102,26 @@ class AcpActivity : AppCompatActivity() {
       sheet.dismiss()
       showModelSheet()
     }
+    sheet.row("🧠", "Thinking effort", "current: ${effortLabel() ?: "auto / model default"}", getColor(R.color.primary)) {
+      sheet.dismiss()
+      showEffortSheet()
+    }
     sheet.row("⚡", "Mode", "current: ${chipMode.text}", getColor(R.color.git_clean_green)) {
       sheet.dismiss()
       showModeSheet()
+    }
+    if (extraOptions.isNotEmpty()) {
+      sheet.row("⚙", "Agent session options", "${extraOptions.size} additional ACP option(s)", getColor(R.color.primary)) {
+        sheet.dismiss()
+        showExtraOptionsSheet()
+      }
+    }
+    val expandThinking = prefs.getBoolean("expand_thinking", false)
+    sheet.row("💭", "Expand thinking by default", if (expandThinking) "on — tap to collapse new thinking" else "off — tap to expand new thinking", getColor(R.color.text_secondary), active = expandThinking) {
+      sheet.dismiss()
+      val next = !expandThinking
+      prefs.edit().putBoolean("expand_thinking", next).apply()
+      Toast.makeText(this, if (next) "New thinking blocks will start expanded" else "New thinking blocks will start collapsed", Toast.LENGTH_SHORT).show()
     }
     if (local.isChecked) {
       val ver = Debian.agyVersion(this) ?: "installed"
@@ -1117,6 +1165,95 @@ class AcpActivity : AppCompatActivity() {
     sheet.pill("Close", AppSheet.QUIET)
   }
 
+  private fun showEffortSheet() {
+    val optName = engine.session?.effortOption?.name ?: "Thinking effort"
+    val sub = when {
+      !connected -> "Connect to load thinking levels for the active model"
+      effortChoices.isEmpty() -> "Thinking effort is fixed or not exposed for the active model"
+      else -> "Balance response speed vs reasoning depth"
+    }
+    val sheet = AppSheet.show(this, optName, sub) ?: return
+    if (effortChoices.isEmpty()) {
+      sheet.msg(
+        if (!connected) "Connect to the ACP engine first to view available thinking levels (Low, Medium, High, Extra, Max)."
+        else "The active model (${chipModel.text.toString().removeSuffix(" ▾")}) does not expose a separate thinking effort option in this session."
+      )
+    } else {
+      for (choice in effortChoices) {
+        val active = choice.value == selectedEffortId
+        sheet.row("🧠", choice.name, choice.value, getColor(R.color.primary), active = active) {
+          sheet.dismiss()
+          switchEffortConfirmed(choice)
+        }
+      }
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showExtraOptionsSheet() {
+    val sheet = AppSheet.show(this, "Agent options", "Additional session controls reported by ACP") ?: return
+    if (extraOptions.isEmpty()) {
+      sheet.msg("No additional session options reported.")
+    } else {
+      for (opt in extraOptions) {
+        val currentName = opt.choices.firstOrNull { it.value == opt.current }?.name
+          ?: opt.current.ifBlank { "default" }
+        val desc = listOfNotNull("current: $currentName", opt.description).joinToString(" · ")
+        sheet.row("⚙", opt.name, desc, getColor(R.color.primary)) {
+          sheet.dismiss()
+          showOptionPickerSheet(opt)
+        }
+      }
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showOptionPickerSheet(opt: AcpOption) {
+    val sheet = AppSheet.show(this, opt.name, opt.description ?: "Select value") ?: return
+    if (opt.choices.isEmpty()) {
+      sheet.msg("Current value: ${opt.current.ifBlank { "(unset)" }}")
+    } else {
+      for (choice in opt.choices) {
+        val active = choice.value == opt.current
+        sheet.row("◈", choice.name, choice.value, getColor(R.color.primary), active = active) {
+          sheet.dismiss()
+          applyExtraOption(opt, choice)
+        }
+      }
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun showSlashCommandsSheet() {
+    val sheet = AppSheet.show(this, "Slash commands", "Tap a command to insert or run it in chat") ?: return
+    val commandsToShow = if (availableCommands.isNotEmpty()) {
+      availableCommands
+    } else {
+      listOf(
+        AcpCommand("plan", "Create a step-by-step plan before editing", "<task>"),
+        AcpCommand("compact", "Summarize conversation history to free context", null),
+        AcpCommand("btw", "Ask a quick side question without altering plan", "<question>"),
+        AcpCommand("usage", "Check active model quota and usage", null),
+        AcpCommand("diff", "Review uncommitted changes in the workspace", null),
+        AcpCommand("review", "Review code changes for bugs and edge cases", null)
+      )
+    }
+    for (cmd in commandsToShow) {
+      val label = "/" + cmd.name.removePrefix("/")
+      val hint = cmd.inputHint?.let { " $it" } ?: ""
+      val subtitle = cmd.description.ifBlank { "Run $label$hint" }
+      sheet.row("/", "$label$hint", subtitle, getColor(R.color.primary)) {
+        sheet.dismiss()
+        if (cmd.inputHint == null && connected && !working && input.text.isNullOrBlank()) {
+          dispatchPrompt(label)
+        } else {
+          setPromptOrSend("$label ")
+        }
+      }
+    }
+    sheet.pill("Close", AppSheet.QUIET)
+  }
+
   private fun showModeSheet() {
     val sheet = AppSheet.show(this, "Agent mode", "Controls edit and command approval behavior") ?: return
     if (modeChoices.isEmpty()) {
@@ -1138,8 +1275,12 @@ class AcpActivity : AppCompatActivity() {
     val total = contextSize ?: 0L
     val pct = if (total > 0) ((used * 100.0) / total) else 0.0
     val msg = buildString {
+      append("Model: ${modelChoices.firstOrNull { it.value == selectedModelId }?.name ?: selectedModelId ?: "default"}\n")
+      effortLabel()?.let { append("Thinking effort: $it\n") }
+      append("Mode: ${modeChoices.firstOrNull { it.value == selectedModeId }?.name ?: selectedModeId ?: "accept-edits"}\n")
       append("Tokens used: ${formatCompact(used)}\n")
       if (total > 0) append("Context window: ${formatCompact(total)} (${String.format(Locale.US, "%.1f%%", pct)})\n")
+      sessionCost?.takeIf { it.isNotBlank() }?.let { append("Session cost: $it\n") }
       append("Messages in session: ${currentSession.items.size}\n")
       append("Workspace: ${cwd.text}")
     }
@@ -1537,6 +1678,8 @@ class AcpActivity : AppCompatActivity() {
             cwd = cwdValue,
             model = selectedModelId,
             mode = selectedModeId?.takeUnless { it == "auto" } ?: "accept-edits",
+            effort = selectedEffortId,
+            extraOptions = currentSession.extraOptions.toMap(),
             localDebian = useLocalDebian,
             resumeSessionId = resumeId,
             suppressReplayOnLoad = currentSession.items.isNotEmpty()
@@ -1609,6 +1752,51 @@ class AcpActivity : AppCompatActivity() {
       getRemote = { engine.session?.currentMode },
       applyRemote = { engine.setMode(choice.value) }
     )
+  }
+
+  private fun switchEffortConfirmed(choice: AcpChoice) {
+    applySessionPreference(
+      label = "Thinking effort",
+      choice = choice,
+      getLocal = { selectedEffortId },
+      setLocal = { id ->
+        selectedEffortId = id
+        currentSession.effort = id
+      },
+      getRemote = { engine.session?.effortOption?.current?.ifBlank { null } },
+      applyRemote = { engine.setEffort(choice.value) }
+    )
+  }
+
+  private fun applyExtraOption(opt: AcpOption, choice: AcpChoice) {
+    val previous = opt.current
+    opt.current = choice.value
+    currentSession.extraOptions[opt.id] = choice.value
+    AcpSessionStore.save(this, currentSession)
+    refreshUi()
+    if (!connected) return
+
+    status.text = "Updating ${opt.name}…"
+    lifecycleScope.launch {
+      val result = withContext(Dispatchers.IO) { runCatching { engine.setOption(opt.id, choice.value) } }
+      result.onSuccess {
+        appendLine("${opt.name} set to ${choice.value}")
+        refreshUi()
+      }.onFailure { err ->
+        opt.current = previous
+        if (previous.isBlank()) currentSession.extraOptions.remove(opt.id)
+        else currentSession.extraOptions[opt.id] = previous
+        AcpSessionStore.save(this@AcpActivity, currentSession)
+        appendLine("[error] ${opt.name} failed (${choice.value}): ${err.message}")
+        refreshUi()
+        Toast.makeText(this@AcpActivity, "${opt.name} failed: ${err.message}", Toast.LENGTH_LONG).show()
+      }
+    }
+  }
+
+  private fun effortLabel(): String? {
+    val id = selectedEffortId?.ifBlank { null } ?: return null
+    return effortChoices.firstOrNull { it.value == id }?.name ?: id
   }
 
   private fun applySessionPreference(
@@ -1840,6 +2028,7 @@ class AcpActivity : AppCompatActivity() {
       is AcpEvent.Usage -> {
         usedTokens = event.used
         contextSize = event.size
+        if (!event.cost.isNullOrBlank()) sessionCost = event.cost
         currentSession.usedTokens = event.used
         currentSession.contextSize = event.size
         syncSpendPill()
@@ -1865,9 +2054,26 @@ class AcpActivity : AppCompatActivity() {
         AcpSessionStore.save(this, currentSession)
         refreshUi()
       }
+      is AcpEvent.EffortChanged -> {
+        selectedEffortId = event.effortId
+        currentSession.effort = event.effortId
+        AcpSessionStore.save(this, currentSession)
+        refreshUi()
+      }
       is AcpEvent.OptionsChanged -> {
         engine.session?.let { populateOptions(it) }
         refreshUi()
+      }
+      is AcpEvent.CommandsChanged -> {
+        availableCommands = event.commands
+      }
+      is AcpEvent.SessionInfoChanged -> {
+        val title = event.title?.trim()
+        if (!title.isNullOrBlank() && title != currentSession.title) {
+          currentSession.title = title
+          tvHeaderTitle.text = title
+          AcpSessionStore.save(this, currentSession)
+        }
       }
       is AcpEvent.PromptDone -> {
         appendLine("---")
@@ -1896,6 +2102,20 @@ class AcpActivity : AppCompatActivity() {
   private fun populateOptions(session: AcpSession) {
     modelChoices = session.models
     modeChoices = session.modes.filterNot { it.value == "auto" }
+    effortChoices = session.effortOption?.choices.orEmpty()
+    val handledIds = setOfNotNull(
+      session.options.firstOrNull { it.category == "model" || it.id == "model" }?.id,
+      session.options.firstOrNull { it.category == "mode" || it.id == "mode" }?.id,
+      session.effortOption?.id
+    )
+    extraOptions = session.options.filterNot { it.id in handledIds }
+    if (session.commands.isNotEmpty()) {
+      availableCommands = session.commands
+    }
+    if (!session.title.isNullOrBlank() && currentSession.title == "New chat") {
+      currentSession.title = session.title
+      tvHeaderTitle.text = session.title
+    }
     if (!session.currentModel.isNullOrBlank()) {
       selectedModelId = session.currentModel
       currentSession.model = session.currentModel
@@ -1903,6 +2123,18 @@ class AcpActivity : AppCompatActivity() {
     if (!session.currentMode.isNullOrBlank()) {
       selectedModeId = session.currentMode
       currentSession.mode = session.currentMode
+    }
+    val effortCurrent = session.effortOption?.current?.ifBlank { null }
+    if (effortCurrent != null) {
+      selectedEffortId = effortCurrent
+      currentSession.effort = effortCurrent
+    } else if (session.effortOption == null && connected) {
+      selectedEffortId = null
+    }
+    for (opt in extraOptions) {
+      if (opt.current.isNotBlank()) {
+        currentSession.extraOptions[opt.id] = opt.current
+      }
     }
     refreshUi()
   }
@@ -1930,11 +2162,19 @@ class AcpActivity : AppCompatActivity() {
       btnSend.contentDescription = "Send"
     }
 
-    // Update Model & Mode pills
+    // Update Model, Thinking Effort & Mode pills
     val modelName = modelChoices.firstOrNull { it.value == selectedModelId }?.name
       ?: selectedModelId
       ?: "model"
     chipModel.text = "$modelName ▾"
+
+    val effortName = effortLabel()
+    if (effortChoices.isNotEmpty() || !effortName.isNullOrBlank()) {
+      chipEffort.visibility = View.VISIBLE
+      chipEffort.text = "${effortName ?: "Effort"} ▾"
+    } else {
+      chipEffort.visibility = View.GONE
+    }
 
     val modeName = modeChoices.firstOrNull { it.value == selectedModeId }?.name
       ?: selectedModeId
@@ -1972,9 +2212,11 @@ class AcpActivity : AppCompatActivity() {
       return
     }
     val model = modelChoices.firstOrNull { it.value == selectedModelId }?.name ?: selectedModelId ?: "default"
+    val effort = effortLabel()
+    val modelLabel = if (effort != null) "$model ($effort)" else model
     val mode = modeChoices.firstOrNull { it.value == selectedModeId }?.name ?: selectedModeId ?: "default"
     val prefix = if (working) "Running" else "Connected"
-    status.text = "$prefix · $model · $mode"
+    status.text = "$prefix · $modelLabel · $mode"
   }
 
   // ------------------------------------------------------------------ Inline Permission Card

@@ -6,15 +6,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 data class AcpChoice(val value: String, val name: String)
+
+data class AcpCommand(
+  val name: String,
+  val description: String,
+  val inputHint: String? = null
+)
 
 data class AcpOption(
   val id: String,
   val name: String,
   val category: String?,
   var current: String,
-  val choices: List<AcpChoice>
+  val choices: List<AcpChoice>,
+  val description: String? = null
 )
 
 data class AcpSession(
@@ -23,7 +31,10 @@ data class AcpSession(
   val models: List<AcpChoice>,
   val currentModel: String?,
   val modes: List<AcpChoice>,
-  val currentMode: String?
+  val currentMode: String?,
+  val effortOption: AcpOption? = null,
+  val commands: List<AcpCommand> = emptyList(),
+  val title: String? = null
 )
 
 data class AcpConfig(
@@ -33,6 +44,8 @@ data class AcpConfig(
   val cwd: String,
   val model: String?,
   val mode: String?,
+  val effort: String? = null,
+  val extraOptions: Map<String, String> = emptyMap(),
   val localDebian: Boolean = false,
   val resumeSessionId: String? = null,
   val suppressReplayOnLoad: Boolean = false
@@ -56,7 +69,10 @@ sealed class AcpEvent {
   data class Notice(val severity: String, val title: String, val description: String?) : AcpEvent()
   data class ModelChanged(val modelId: String) : AcpEvent()
   data class ModeChanged(val modeId: String) : AcpEvent()
+  data class EffortChanged(val effortId: String) : AcpEvent()
   data class OptionsChanged(val options: List<AcpOption>) : AcpEvent()
+  data class CommandsChanged(val commands: List<AcpCommand>) : AcpEvent()
+  data class SessionInfoChanged(val title: String?) : AcpEvent()
   data class PromptDone(val stopReason: String) : AcpEvent()
   data class Error(val message: String) : AcpEvent()
 }
@@ -135,7 +151,7 @@ class AcpEngine {
     val parsed = openOrResumeSession(c, config.cwd, config.resumeSessionId, config.suppressReplayOnLoad)
     session = parsed
 
-    applyInitialPreferences(config.model, config.mode)
+    applyInitialPreferences(config.model, config.mode, config.effort, config.extraOptions)
 
     val ready = session ?: parsed
     onEvent(AcpEvent.Ready(ready, authMethods))
@@ -147,20 +163,28 @@ class AcpEngine {
     resumeSessionId: String? = null,
     preferredModel: String? = null,
     preferredMode: String? = null,
+    preferredEffort: String? = null,
+    preferredOptions: Map<String, String> = emptyMap(),
     suppressReplayOnLoad: Boolean = false
   ): AcpSession = withContext(Dispatchers.IO) {
     val c = client ?: throw AcpException(-32000, "Not connected")
     val prevModel = preferredModel ?: session?.currentModel
     val prevMode = preferredMode ?: session?.currentMode
+    val prevEffort = preferredEffort ?: session?.effortOption?.current?.ifBlank { null }
     val parsed = openOrResumeSession(c, cwd, resumeSessionId, suppressReplayOnLoad)
     session = parsed
-    applyInitialPreferences(prevModel, prevMode)
+    applyInitialPreferences(prevModel, prevMode, prevEffort, preferredOptions)
     val ready = session ?: parsed
     onEvent?.invoke(AcpEvent.Ready(ready, emptyList()))
     ready
   }
 
-  private suspend fun applyInitialPreferences(targetModel: String?, targetMode: String?) {
+  private suspend fun applyInitialPreferences(
+    targetModel: String?,
+    targetMode: String?,
+    targetEffort: String?,
+    extraOptions: Map<String, String>
+  ) {
     val parsed = session ?: return
     if (!targetModel.isNullOrBlank()) {
       val knownModels = parsed.models
@@ -182,6 +206,27 @@ class AcpEngine {
       val knownModes = parsed.modes
       if (knownModes.isEmpty() || knownModes.any { it.value == targetMode }) {
         runCatching { setModeInternal(targetMode) }
+      }
+    }
+    if (!targetEffort.isNullOrBlank()) {
+      val latestEffort = session?.effortOption
+      if (latestEffort != null && (latestEffort.choices.isEmpty() || latestEffort.choices.any { it.value == targetEffort })) {
+        runCatching { setEffortInternal(targetEffort) }
+      }
+    }
+    if (extraOptions.isNotEmpty()) {
+      val latestOptions = session?.options.orEmpty()
+      val handledIds = setOfNotNull(
+        latestOptions.firstOrNull { it.category == "model" || it.id == "model" }?.id,
+        latestOptions.firstOrNull { it.category == "mode" || it.id == "mode" }?.id,
+        findEffortOption(latestOptions)?.id
+      )
+      for ((optId, value) in extraOptions) {
+        if (optId in handledIds) continue
+        val opt = latestOptions.firstOrNull { it.id == optId } ?: continue
+        if (opt.choices.isEmpty() || opt.choices.any { it.value == value }) {
+          runCatching { setOptionInternal(opt.id, value) }
+        }
       }
     }
   }
@@ -251,9 +296,42 @@ class AcpEngine {
     setModeInternal(modeId)
   }
 
+  suspend fun setEffort(effortId: String) = withContext(Dispatchers.IO) {
+    setEffortInternal(effortId)
+  }
+
   suspend fun setOption(configId: String, value: String) = withContext(Dispatchers.IO) {
-    setOptionInternal(configId, value)
+    val appliedViaConfigOptions = setOptionInternal(configId, value)
+    if (!appliedViaConfigOptions) {
+      val s = session
+      val effortOpt = s?.let { findEffortOption(it.options) }
+      if (effortOpt != null && effortOpt.id == configId) {
+        val updated = effortOpt.copy(current = value)
+        session = s.copy(
+          options = s.options.map { if (it.id == configId) updated else it },
+          effortOption = updated
+        )
+        onEvent?.invoke(AcpEvent.EffortChanged(value))
+      }
+    }
     Unit
+  }
+
+  private suspend fun setEffortInternal(effortId: String) {
+    val s = session ?: throw AcpException(-32000, "No session")
+    val opt = findEffortOption(s.options)
+      ?: throw AcpException(-32602, "Thinking effort is not adjustable for the active model")
+    val appliedViaConfigOptions = setOptionInternal(opt.id, effortId)
+    if (!appliedViaConfigOptions) {
+      val updated = opt.copy(current = effortId)
+      session = session?.let { cur ->
+        cur.copy(
+          options = cur.options.map { if (it.id == opt.id) updated else it },
+          effortOption = updated
+        )
+      }
+      onEvent?.invoke(AcpEvent.EffortChanged(effortId))
+    }
   }
 
   private suspend fun setModelInternal(modelId: String) {
@@ -345,16 +423,25 @@ class AcpEngine {
     return false
   }
 
+  private fun findEffortOption(options: List<AcpOption>): AcpOption? =
+    options.firstOrNull { it.category?.lowercase(Locale.ROOT) in EFFORT_KEYS }
+      ?: options.firstOrNull { it.id.lowercase(Locale.ROOT) in EFFORT_KEYS }
+      ?: options.firstOrNull {
+        it.name.contains("thinking", ignoreCase = true) || it.name.contains("effort", ignoreCase = true)
+      }
+
   private fun updateOptions(options: List<AcpOption>) {
     val s = session ?: return
     val modelOption = options.firstOrNull { it.category == "model" } ?: options.firstOrNull { it.id == "model" }
     val modeOption = options.firstOrNull { it.category == "mode" } ?: options.firstOrNull { it.id == "mode" }
+    val effortOption = findEffortOption(options)
     session = s.copy(
       options = options,
       models = modelOption?.choices ?: s.models,
       currentModel = modelOption?.current?.ifBlank { null } ?: s.currentModel,
       modes = modeOption?.choices ?: s.modes,
-      currentMode = modeOption?.current?.ifBlank { null } ?: s.currentMode
+      currentMode = modeOption?.current?.ifBlank { null } ?: s.currentMode,
+      effortOption = effortOption
     )
     onEvent?.invoke(AcpEvent.OptionsChanged(options))
   }
@@ -436,6 +523,18 @@ class AcpEngine {
         val options = parseOptions(update.optJSONArray("configOptions"))
         if (options.isNotEmpty()) updateOptions(options)
       }
+      "available_commands_update" -> {
+        val cmds = parseCommands(update.optJSONArray("availableCommands"))
+        session = session?.copy(commands = cmds)
+        emit(AcpEvent.CommandsChanged(cmds))
+      }
+      "session_info_update" -> {
+        val title = update.optString("title").ifBlank { null }
+        if (title != null) {
+          session = session?.copy(title = title)
+          emit(AcpEvent.SessionInfoChanged(title))
+        }
+      }
       else -> Unit
     }
   }
@@ -460,14 +559,37 @@ class AcpEngine {
     }
     val modelOption = options.firstOrNull { it.category == "model" } ?: options.firstOrNull { it.id == "model" }
     val modeOption = options.firstOrNull { it.category == "mode" } ?: options.firstOrNull { it.id == "mode" }
+    val effortOption = findEffortOption(options)
+    val commands = parseCommands(obj.optJSONArray("availableCommands"))
+    val title = obj.optString("title").ifBlank { null }
     return AcpSession(
       id = obj.optString("sessionId"),
       options = options,
       models = if (modelOption != null && modelOption.choices.isNotEmpty()) modelOption.choices else models,
       currentModel = modelOption?.current?.ifBlank { null } ?: modelsObj?.optString("currentModelId")?.ifBlank { null },
       modes = if (modeOption != null && modeOption.choices.isNotEmpty()) modeOption.choices else modes,
-      currentMode = modeOption?.current?.ifBlank { null } ?: modesObj?.optString("currentModeId")?.ifBlank { null }
+      currentMode = modeOption?.current?.ifBlank { null } ?: modesObj?.optString("currentModeId")?.ifBlank { null },
+      effortOption = effortOption,
+      commands = commands,
+      title = title
     )
+  }
+
+  private fun parseCommands(arr: JSONArray?): List<AcpCommand> {
+    if (arr == null) return emptyList()
+    val out = mutableListOf<AcpCommand>()
+    for (i in 0 until arr.length()) {
+      val c = arr.optJSONObject(i) ?: continue
+      val name = c.optString("name").trim()
+      if (name.isEmpty()) continue
+      val hint = c.optJSONObject("input")?.optString("hint")?.ifBlank { null }
+      out.add(AcpCommand(
+        name = name,
+        description = c.optString("description"),
+        inputHint = hint
+      ))
+    }
+    return out
   }
 
   private fun parseOptions(arr: JSONArray?): List<AcpOption> {
@@ -489,15 +611,24 @@ class AcpEngine {
           choices.add(AcpChoice(item.optString("value"), item.optString("name")))
         }
       }
+      if (choices.isEmpty() && o.optString("type") == "boolean") {
+        choices.add(AcpChoice("true", "Enabled"))
+        choices.add(AcpChoice("false", "Disabled"))
+      }
       out.add(AcpOption(
         id = o.optString("id"),
         name = o.optString("name"),
         category = o.optString("category").ifBlank { null },
         current = o.optString("currentValue"),
-        choices = choices
+        choices = choices,
+        description = o.optString("description").ifBlank { null }
       ))
     }
     return out
+  }
+
+  companion object {
+    private val EFFORT_KEYS = setOf("thought_level", "thinking_level", "effort", "reasoning_effort")
   }
 
   private fun contentText(value: Any?): String = when (value) {
