@@ -34,6 +34,8 @@ object Debian {
   fun tallocPath(c: Context): File = File(nativeLibDir(c), "libtalloc.so")
   fun agyPath(c: Context): File = File(rootfsDir(c), "usr/local/bin/agy")
   fun agyReady(c: Context): Boolean = agyPath(c).isFile && agyPath(c).canExecute()
+  fun agyVersion(c: Context): String? =
+    runCatching { File(dir(c), ".agy-version").takeIf { it.isFile }?.readText()?.trim()?.ifBlank { null } }.getOrNull()
   fun homeDir(c: Context): File {
     val f = File(c.filesDir, "home")
     if (!f.exists()) f.mkdirs()
@@ -65,7 +67,8 @@ object Debian {
       return "installed · proot probe failed — Debian shell inactive" + if (rep) " · report saved" else ""
     }
     if (!aptReady(c)) return "Debian installed · apt/git bootstrap incomplete"
-    return if (prefs(c).getBoolean("debian_shell", true)) "active · Debian 12 + apt + git" else "installed · switched off"
+    val agyInfo = if (agyReady(c)) " · agy ${agyVersion(c) ?: "ready"}" else ""
+    return if (prefs(c).getBoolean("debian_shell", true)) "active · Debian 12 + apt + git$agyInfo" else "installed · switched off$agyInfo"
   }
 
   fun sizeOf(c: Context): Long = sizeOf(dir(c))
@@ -344,6 +347,7 @@ object Debian {
 
     val dst = agyPath(c)
     if (dst.isFile && sha512(dst).equals(sha, ignoreCase = true)) {
+      if (version.isNotBlank()) writeMarker(File(dir(c), ".agy-version"), "$version\n")
       say(progress, "agent engine $version ready")
       return true
     }
@@ -369,6 +373,7 @@ object Debian {
     dst.setExecutable(true, false)
     archive.delete()
     stage.deleteRecursively()
+    if (version.isNotBlank()) writeMarker(File(dir(c), ".agy-version"), "$version\n")
     say(progress, "agent engine $version installed")
     return true
   }

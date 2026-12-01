@@ -634,9 +634,9 @@ class AcpActivity : AppCompatActivity() {
     syncTyping("responding…")
 
     if (activeAiItem == null) {
-      val modelName = modelChoices.firstOrNull { it.value == selectedModelId }?.name
-        ?: selectedModelId
-        ?: engine.session?.currentModel
+      val activeModelId = engine.session?.currentModel ?: selectedModelId
+      val modelName = modelChoices.firstOrNull { it.value == activeModelId }?.name
+        ?: activeModelId
       val item = ChatItem(kind = ChatItemKind.AI, text = chunk, model = modelName)
       currentSession.items.add(item)
 
@@ -676,6 +676,9 @@ class AcpActivity : AppCompatActivity() {
         tv.movementMethod = LinkMovementMethod.getInstance()
       } catch (_: Exception) {
         tv.text = item.text
+      }
+      if (isQuotaMessage(item.text)) {
+        addQuotaHelpCard(item.model ?: engine.session?.currentModel ?: selectedModelId)
       }
     }
     activeAiItem = null
@@ -992,12 +995,19 @@ class AcpActivity : AppCompatActivity() {
 
     if (connected) {
       lifecycleScope.launch {
-        runCatching { engine.switchSession(activeCwd, null) }
-          .onSuccess { session ->
-            currentSession.acpSessionId = session.id
-            AcpSessionStore.save(this@AcpActivity, currentSession)
-            refreshUi()
-          }
+        runCatching {
+          engine.switchSession(
+            cwd = activeCwd,
+            resumeSessionId = null,
+            preferredModel = selectedModelId,
+            preferredMode = selectedModeId,
+            suppressReplayOnLoad = false
+          )
+        }.onSuccess { session ->
+          currentSession.acpSessionId = session.id
+          AcpSessionStore.save(this@AcpActivity, currentSession)
+          refreshUi()
+        }
       }
     }
   }
@@ -1022,15 +1032,22 @@ class AcpActivity : AppCompatActivity() {
 
     if (connected) {
       lifecycleScope.launch {
-        runCatching { engine.switchSession(cwd.text.toString().trim(), reloaded.acpSessionId) }
-          .onSuccess { session ->
-            if (session.id == reloaded.acpSessionId) {
-              needsContextSeed = false
-            }
-            currentSession.acpSessionId = session.id
-            AcpSessionStore.save(this@AcpActivity, currentSession)
-            refreshUi()
+        runCatching {
+          engine.switchSession(
+            cwd = cwd.text.toString().trim(),
+            resumeSessionId = reloaded.acpSessionId,
+            preferredModel = reloaded.model ?: selectedModelId,
+            preferredMode = reloaded.mode ?: selectedModeId,
+            suppressReplayOnLoad = reloaded.items.isNotEmpty()
+          )
+        }.onSuccess { session ->
+          if (session.id == reloaded.acpSessionId) {
+            needsContextSeed = false
           }
+          currentSession.acpSessionId = session.id
+          AcpSessionStore.save(this@AcpActivity, currentSession)
+          refreshUi()
+        }
       }
     }
   }
@@ -1057,6 +1074,13 @@ class AcpActivity : AppCompatActivity() {
     sheet.row("⚡", "Mode", "current: ${chipMode.text}", getColor(R.color.git_clean_green)) {
       sheet.dismiss()
       showModeSheet()
+    }
+    if (local.isChecked) {
+      val ver = Debian.agyVersion(this) ?: "installed"
+      sheet.row("↻", "Update agent engine (agy)", "current: $ver — fetch latest ACP CLI", getColor(R.color.primary)) {
+        sheet.dismiss()
+        updateAgyEngine()
+      }
     }
     sheet.row("⚙", "Connection settings", if (connectionPanel.visibility == View.VISIBLE) "hide panel" else "show host, API key & workspace", getColor(R.color.primary)) {
       sheet.dismiss()
@@ -1086,11 +1110,7 @@ class AcpActivity : AppCompatActivity() {
         val active = choice.value == selectedModelId
         sheet.row("◈", choice.name, choice.value, getColor(R.color.primary), active = active) {
           sheet.dismiss()
-          selectedModelId = choice.value
-          currentSession.model = choice.value
-          AcpSessionStore.save(this, currentSession)
-          if (connected) applyOption(modelConfigId(), choice.value)
-          refreshUi()
+          switchModelConfirmed(choice)
         }
       }
     }
@@ -1106,11 +1126,7 @@ class AcpActivity : AppCompatActivity() {
         val active = choice.value == selectedModeId
         sheet.row("⚡", choice.name, choice.value, getColor(R.color.git_clean_green), active = active) {
           sheet.dismiss()
-          selectedModeId = choice.value
-          currentSession.mode = choice.value
-          AcpSessionStore.save(this, currentSession)
-          if (connected) applyOption(modeConfigId(), choice.value)
-          refreshUi()
+          switchModeConfirmed(choice)
         }
       }
     }
@@ -1522,7 +1538,8 @@ class AcpActivity : AppCompatActivity() {
             model = selectedModelId,
             mode = selectedModeId?.takeUnless { it == "auto" } ?: "accept-edits",
             localDebian = useLocalDebian,
-            resumeSessionId = resumeId
+            resumeSessionId = resumeId,
+            suppressReplayOnLoad = currentSession.items.isNotEmpty()
           ),
           lifecycleScope,
           { event -> runOnUiThread { render(event) } },
@@ -1566,21 +1583,198 @@ class AcpActivity : AppCompatActivity() {
     refreshUi()
   }
 
-  private fun applyOption(configId: String, value: String) {
-    lifecycleScope.launch(Dispatchers.IO) {
-      try {
-        engine.setOption(configId, value)
-      } catch (e: Exception) {
-        runOnUiThread { Toast.makeText(this@AcpActivity, "Option failed: ${e.message}", Toast.LENGTH_SHORT).show() }
+  private fun switchModelConfirmed(choice: AcpChoice) {
+    applySessionPreference(
+      label = "Model",
+      choice = choice,
+      getLocal = { selectedModelId },
+      setLocal = { id ->
+        selectedModelId = id
+        currentSession.model = id
+      },
+      getRemote = { engine.session?.currentModel },
+      applyRemote = { engine.setModel(choice.value) }
+    )
+  }
+
+  private fun switchModeConfirmed(choice: AcpChoice) {
+    applySessionPreference(
+      label = "Agent mode",
+      choice = choice,
+      getLocal = { selectedModeId },
+      setLocal = { id ->
+        selectedModeId = id
+        currentSession.mode = id
+      },
+      getRemote = { engine.session?.currentMode },
+      applyRemote = { engine.setMode(choice.value) }
+    )
+  }
+
+  private fun applySessionPreference(
+    label: String,
+    choice: AcpChoice,
+    getLocal: () -> String?,
+    setLocal: (String?) -> Unit,
+    getRemote: () -> String?,
+    applyRemote: suspend () -> Unit
+  ) {
+    val previousId = getLocal()
+    setLocal(choice.value)
+    AcpSessionStore.save(this, currentSession)
+    refreshUi()
+    if (!connected) return
+
+    status.text = "Switching ${label.lowercase(Locale.ROOT)} to ${choice.name}…"
+    lifecycleScope.launch {
+      val result = withContext(Dispatchers.IO) { runCatching { applyRemote() } }
+      result.onSuccess {
+        val confirmed = getRemote() ?: choice.value
+        setLocal(confirmed)
+        AcpSessionStore.save(this@AcpActivity, currentSession)
+        appendLine("$label switched to $confirmed")
+        refreshUi()
+      }.onFailure { err ->
+        val fallback = getRemote() ?: previousId
+        setLocal(fallback)
+        AcpSessionStore.save(this@AcpActivity, currentSession)
+        appendLine("[error] $label switch failed (${choice.value}): ${err.message}")
+        refreshUi()
+        Toast.makeText(this@AcpActivity, "$label switch failed: ${err.message}", Toast.LENGTH_LONG).show()
       }
     }
   }
 
-  private fun modelConfigId(): String =
-    engine.session?.options?.firstOrNull { it.category == "model" }?.id ?: "model"
+  private fun updateAgyEngine() {
+    if (working) stopCurrentRun()
+    val wasConnected = connected
+    if (connected) disconnect()
+    connecting = true
+    status.text = "Updating agent engine (agy)…"
+    appendLine("Checking for agent engine (agy) updates…")
+    lifecycleScope.launch {
+      val ok = withContext(Dispatchers.IO) {
+        runCatching {
+          Debian.installAgy(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } }
+        }.getOrElse { err ->
+          runOnUiThread { appendLine("[error] agy update failed: ${err.message}") }
+          false
+        }
+      }
+      connecting = false
+      refreshUi()
+      Toast.makeText(
+        this@AcpActivity,
+        if (ok) "Agent engine ready (${Debian.agyVersion(this@AcpActivity) ?: "latest"})" else "Agent engine update failed",
+        Toast.LENGTH_LONG
+      ).show()
+      if (ok && wasConnected) {
+        connect(resumeId = currentSession.acpSessionId)
+      }
+    }
+  }
 
-  private fun modeConfigId(): String =
-    engine.session?.options?.firstOrNull { it.category == "mode" }?.id ?: "mode"
+  private fun isQuotaMessage(text: String): Boolean {
+    val lower = text.lowercase(Locale.ROOT)
+    return lower.contains("individual quota reached") ||
+      lower.contains("quota reached") ||
+      lower.contains("quota exceeded") ||
+      lower.contains("rate limit")
+  }
+
+  private fun findPreferredGeminiModel(): AcpChoice? =
+    modelChoices.firstOrNull { it.value.equals("gemini-4-hydrogen", ignoreCase = true) }
+      ?: modelChoices.firstOrNull { it.name.contains("Gemini 4 Hydrogen", ignoreCase = true) }
+      ?: modelChoices.firstOrNull { it.value.contains("hydrogen", ignoreCase = true) }
+      ?: modelChoices.firstOrNull { it.value.contains("gemini", ignoreCase = true) || it.name.contains("gemini", ignoreCase = true) }
+
+  private fun addQuotaHelpCard(failedModel: String?) {
+    val geminiChoice = findPreferredGeminiModel()
+    val usedModel = failedModel.orEmpty()
+    val isGeminiModel = usedModel.contains("gemini", ignoreCase = true)
+
+    val card = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setBackgroundResource(R.drawable.bg_perm_card)
+      val p = AppSheet.dp(this@AcpActivity, 14)
+      setPadding(p, AppSheet.dp(this@AcpActivity, 12), p, AppSheet.dp(this@AcpActivity, 12))
+    }
+
+    val head = TextView(this).apply {
+      text = "⚡ Quota troubleshooting"
+      textSize = 12f
+      setTypeface(typeface, Typeface.BOLD)
+      setTextColor(getColor(R.color.primary))
+    }
+    card.addView(head)
+
+    val detail = buildString {
+      if (!isGeminiModel && geminiChoice != null) {
+        append("The response came from ${usedModel.ifBlank { "a third-party model" }}, which uses a separate quota pool from Gemini models. ")
+        append("Switch to ${geminiChoice.name} to use your Gemini quota.")
+      } else {
+        append("Antigravity separates Gemini and Claude/GPT quota pools. ")
+        append("If your quota hasn't finished yet, try updating the `agy` engine, reconnecting to refresh session state, or refreshing sign-in (`agy acp --login`) / setting a Gemini API key in Connection settings.")
+      }
+    }
+
+    val body = TextView(this).apply {
+      text = detail
+      textSize = 13f
+      setTextColor(getColor(R.color.on_background))
+      setPadding(0, AppSheet.dp(this@AcpActivity, 4), 0, AppSheet.dp(this@AcpActivity, 10))
+    }
+    card.addView(body)
+
+    fun actionPill(label: String, primary: Boolean, onClick: () -> Unit) {
+      val pill = TextView(this).apply {
+        text = label
+        textSize = 13f
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        minHeight = AppSheet.dp(this@AcpActivity, 36)
+        setTextColor(if (primary) getColor(R.color.on_primary) else getColor(R.color.on_background))
+        background = GradientDrawable().apply {
+          setColor(if (primary) getColor(R.color.primary) else getColor(R.color.surface))
+          cornerRadius = AppSheet.dp(this@AcpActivity, 18).toFloat()
+        }
+        setOnClickListener {
+          AppSheet.haptic(it)
+          onClick()
+        }
+      }
+      AppSheet.attachPress(pill)
+      card.addView(pill, LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+      ).apply { topMargin = AppSheet.dp(this@AcpActivity, 6) })
+    }
+
+    if (geminiChoice != null &&
+      !usedModel.equals(geminiChoice.value, ignoreCase = true) &&
+      !usedModel.equals(geminiChoice.name, ignoreCase = true)
+    ) {
+      actionPill("Switch to ${geminiChoice.name}", primary = true) {
+        switchModelConfirmed(geminiChoice)
+      }
+    }
+    if (local.isChecked) {
+      actionPill("Update agent engine (agy)", primary = false) {
+        updateAgyEngine()
+      }
+    }
+    actionPill("Reconnect & refresh session", primary = false) {
+      if (connected) disconnect()
+      connect(resumeId = currentSession.acpSessionId)
+    }
+
+    chatContainer.addView(card, LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply {
+      topMargin = AppSheet.dp(this@AcpActivity, 4)
+      bottomMargin = AppSheet.dp(this@AcpActivity, 8)
+    })
+    if (pinnedBottom) scrollToEnd(immediate = false)
+  }
 
   private fun render(event: AcpEvent) {
     when (event) {
@@ -1659,9 +1853,16 @@ class AcpActivity : AppCompatActivity() {
         addSystemNoteView(noteItem)
         syncEmptyHero()
       }
+      is AcpEvent.ModelChanged -> {
+        selectedModelId = event.modelId
+        currentSession.model = event.modelId
+        AcpSessionStore.save(this, currentSession)
+        refreshUi()
+      }
       is AcpEvent.ModeChanged -> {
         selectedModeId = event.modeId
         currentSession.mode = event.modeId
+        AcpSessionStore.save(this, currentSession)
         refreshUi()
       }
       is AcpEvent.OptionsChanged -> {
@@ -1683,6 +1884,9 @@ class AcpActivity : AppCompatActivity() {
         currentSession.items.add(errItem)
         addSystemNoteView(errItem)
         finalizeActiveTurn()
+        if (isQuotaMessage(event.message)) {
+          addQuotaHelpCard(engine.session?.currentModel ?: selectedModelId)
+        }
         syncTyping()
         refreshUi()
       }

@@ -5,13 +5,19 @@ import com.antigravity.app.sandbox.Debian
 import java.io.InputStream
 import java.io.OutputStream
 
-class ProcessTransport(private val context: Context) : AcpTransport {
+class ProcessTransport(
+  private val context: Context,
+  private val apiKey: String? = null
+) : AcpTransport {
   private var process: Process? = null
 
   override val label: String get() = "local-debian:agy"
 
   override fun open(): Pair<InputStream, OutputStream> {
     val pb = Debian.guestProcess(context, "exec /usr/local/bin/agy acp")
+    if (!apiKey.isNullOrBlank()) {
+      pb.environment()["GEMINI_API_KEY"] = apiKey
+    }
     pb.redirectErrorStream(false)
     val p = pb.start()
     process = p

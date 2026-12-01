@@ -34,7 +34,8 @@ data class AcpConfig(
   val model: String?,
   val mode: String?,
   val localDebian: Boolean = false,
-  val resumeSessionId: String? = null
+  val resumeSessionId: String? = null,
+  val suppressReplayOnLoad: Boolean = false
 )
 
 sealed class AcpEvent {
@@ -53,6 +54,7 @@ sealed class AcpEvent {
   data class Plan(val entries: List<String>) : AcpEvent()
   data class Usage(val used: Long, val size: Long, val cost: String?) : AcpEvent()
   data class Notice(val severity: String, val title: String, val description: String?) : AcpEvent()
+  data class ModelChanged(val modelId: String) : AcpEvent()
   data class ModeChanged(val modeId: String) : AcpEvent()
   data class OptionsChanged(val options: List<AcpOption>) : AcpEvent()
   data class PromptDone(val stopReason: String) : AcpEvent()
@@ -63,6 +65,7 @@ class AcpEngine {
   private var client: AcpClient? = null
   private var onEvent: ((AcpEvent) -> Unit)? = null
   private var onPermission: (suspend (JSONObject) -> JSONObject)? = null
+  @Volatile private var suppressingReplay = false
 
   var session: AcpSession? = null
     private set
@@ -81,7 +84,7 @@ class AcpEngine {
     this@AcpEngine.onPermission = onPermission
 
     val transport: AcpTransport = if (config.localDebian) {
-      ProcessTransport(context)
+      ProcessTransport(context, config.apiKey)
     } else {
       SocketTransport(config.host, config.port)
     }
@@ -124,46 +127,84 @@ class AcpEngine {
           put("methodId", "gemini-api-key")
           put("_meta", JSONObject().put("apiKey", config.apiKey))
         })
+      }.onFailure { err ->
+        onEvent(AcpEvent.Notice("warn", "API key auth warning", err.message))
       }
     }
 
-    val parsed = openOrResumeSession(c, config.cwd, config.resumeSessionId)
+    val parsed = openOrResumeSession(c, config.cwd, config.resumeSessionId, config.suppressReplayOnLoad)
     session = parsed
 
-    if (!config.model.isNullOrBlank()) {
-      runCatching { setOptionInternal("model", config.model) }
-    }
-    if (!config.mode.isNullOrBlank()) {
-      runCatching { setOptionInternal("mode", config.mode) }
-    }
+    applyInitialPreferences(config.model, config.mode)
 
     val ready = session ?: parsed
     onEvent(AcpEvent.Ready(ready, authMethods))
     ready
   }
 
-  suspend fun switchSession(cwd: String, resumeSessionId: String? = null): AcpSession = withContext(Dispatchers.IO) {
+  suspend fun switchSession(
+    cwd: String,
+    resumeSessionId: String? = null,
+    preferredModel: String? = null,
+    preferredMode: String? = null,
+    suppressReplayOnLoad: Boolean = false
+  ): AcpSession = withContext(Dispatchers.IO) {
     val c = client ?: throw AcpException(-32000, "Not connected")
-    val prevModel = session?.currentModel
-    val prevMode = session?.currentMode
-    val parsed = openOrResumeSession(c, cwd, resumeSessionId)
+    val prevModel = preferredModel ?: session?.currentModel
+    val prevMode = preferredMode ?: session?.currentMode
+    val parsed = openOrResumeSession(c, cwd, resumeSessionId, suppressReplayOnLoad)
     session = parsed
-    if (!prevModel.isNullOrBlank()) runCatching { setOptionInternal("model", prevModel) }
-    if (!prevMode.isNullOrBlank()) runCatching { setOptionInternal("mode", prevMode) }
+    applyInitialPreferences(prevModel, prevMode)
     val ready = session ?: parsed
     onEvent?.invoke(AcpEvent.Ready(ready, emptyList()))
     ready
   }
 
-  private suspend fun openOrResumeSession(c: AcpClient, cwd: String, resumeSessionId: String?): AcpSession {
+  private suspend fun applyInitialPreferences(targetModel: String?, targetMode: String?) {
+    val parsed = session ?: return
+    if (!targetModel.isNullOrBlank()) {
+      val knownModels = parsed.models
+      if (knownModels.isEmpty() || knownModels.any { it.value == targetModel }) {
+        runCatching { setModelInternal(targetModel) }.onFailure { err ->
+          onEvent?.invoke(AcpEvent.Notice("warn", "Model switch failed", "Requested $targetModel: ${err.message}"))
+        }
+      } else {
+        onEvent?.invoke(
+          AcpEvent.Notice(
+            "warn",
+            "Saved model unavailable",
+            "$targetModel is unavailable; using ${parsed.currentModel ?: "default"}"
+          )
+        )
+      }
+    }
+    if (!targetMode.isNullOrBlank()) {
+      val knownModes = parsed.modes
+      if (knownModes.isEmpty() || knownModes.any { it.value == targetMode }) {
+        runCatching { setModeInternal(targetMode) }
+      }
+    }
+  }
+
+  private suspend fun openOrResumeSession(
+    c: AcpClient,
+    cwd: String,
+    resumeSessionId: String?,
+    suppressReplay: Boolean
+  ): AcpSession {
     if (!resumeSessionId.isNullOrBlank()) {
-      val loaded = runCatching {
-        c.request("session/load", JSONObject().apply {
-          put("sessionId", resumeSessionId)
-          put("cwd", cwd)
-          put("mcpServers", JSONArray())
-        }, 15_000)
-      }.getOrNull()
+      suppressingReplay = suppressReplay
+      val loaded = try {
+        runCatching {
+          c.request("session/load", JSONObject().apply {
+            put("sessionId", resumeSessionId)
+            put("cwd", cwd)
+            put("mcpServers", JSONArray())
+          }, 15_000)
+        }.getOrNull()
+      } finally {
+        suppressingReplay = false
+      }
       if (loaded != null && loaded.optString("sessionId").isNotBlank()) {
         return parseSession(loaded)
       }
@@ -202,11 +243,93 @@ class AcpEngine {
     }
   }
 
-  suspend fun setOption(configId: String, value: String) = withContext(Dispatchers.IO) {
-    setOptionInternal(configId, value)
+  suspend fun setModel(modelId: String) = withContext(Dispatchers.IO) {
+    setModelInternal(modelId)
   }
 
-  private suspend fun setOptionInternal(configId: String, value: String) {
+  suspend fun setMode(modeId: String) = withContext(Dispatchers.IO) {
+    setModeInternal(modeId)
+  }
+
+  suspend fun setOption(configId: String, value: String) = withContext(Dispatchers.IO) {
+    setOptionInternal(configId, value)
+    Unit
+  }
+
+  private suspend fun setModelInternal(modelId: String) {
+    setPreferenceInternal(
+      category = "model",
+      fallbackConfigId = "model",
+      legacyMethod = "session/set_model",
+      legacyParamKey = "modelId",
+      value = modelId
+    ) { applied ->
+      session = session?.copy(currentModel = applied)
+      onEvent?.invoke(AcpEvent.ModelChanged(applied))
+    }
+  }
+
+  private suspend fun setModeInternal(modeId: String) {
+    setPreferenceInternal(
+      category = "mode",
+      fallbackConfigId = "mode",
+      legacyMethod = "session/set_mode",
+      legacyParamKey = "modeId",
+      value = modeId
+    ) { applied ->
+      session = session?.copy(currentMode = applied)
+      onEvent?.invoke(AcpEvent.ModeChanged(applied))
+    }
+  }
+
+  private suspend fun setPreferenceInternal(
+    category: String,
+    fallbackConfigId: String,
+    legacyMethod: String,
+    legacyParamKey: String,
+    value: String,
+    onLocalApply: (String) -> Unit
+  ) {
+    val c = client ?: throw AcpException(-32000, "Not connected")
+    val s = session ?: throw AcpException(-32000, "No session")
+    val opt = s.options.firstOrNull { it.category == category } ?: s.options.firstOrNull { it.id == fallbackConfigId }
+
+    var appliedViaConfigOptions = false
+    if (opt != null) {
+      try {
+        appliedViaConfigOptions = setOptionInternal(opt.id, value)
+      } catch (primaryErr: AcpException) {
+        try {
+          c.request(legacyMethod, JSONObject().apply {
+            put("sessionId", s.id)
+            put(legacyParamKey, value)
+          })
+        } catch (_: Exception) {
+          throw primaryErr
+        }
+      }
+    } else {
+      try {
+        c.request(legacyMethod, JSONObject().apply {
+          put("sessionId", s.id)
+          put(legacyParamKey, value)
+        })
+      } catch (legacyErr: AcpException) {
+        if (legacyErr.code == -32601) {
+          appliedViaConfigOptions = setOptionInternal(fallbackConfigId, value)
+        } else {
+          throw legacyErr
+        }
+      }
+    }
+
+    if (!appliedViaConfigOptions) {
+      opt?.current = value
+      onLocalApply(value)
+    }
+  }
+
+  private suspend fun setOptionInternal(configId: String, value: String): Boolean {
     val c = client ?: throw AcpException(-32000, "Not connected")
     val s = session ?: throw AcpException(-32000, "No session")
     val result = c.request("session/set_config_option", JSONObject().apply {
@@ -215,7 +338,11 @@ class AcpEngine {
       put("value", value)
     })
     val options = parseOptions(result.optJSONArray("configOptions"))
-    if (options.isNotEmpty()) updateOptions(options)
+    if (options.isNotEmpty()) {
+      updateOptions(options)
+      return true
+    }
+    return false
   }
 
   private fun updateOptions(options: List<AcpOption>) {
@@ -225,14 +352,15 @@ class AcpEngine {
     session = s.copy(
       options = options,
       models = modelOption?.choices ?: s.models,
-      currentModel = modelOption?.current ?: s.currentModel,
+      currentModel = modelOption?.current?.ifBlank { null } ?: s.currentModel,
       modes = modeOption?.choices ?: s.modes,
-      currentMode = modeOption?.current ?: s.currentMode
+      currentMode = modeOption?.current?.ifBlank { null } ?: s.currentMode
     )
     onEvent?.invoke(AcpEvent.OptionsChanged(options))
   }
 
   fun close() {
+    suppressingReplay = false
     runCatching { client?.close() }
     client = null
     session = null
@@ -242,7 +370,14 @@ class AcpEngine {
     if (method != "session/update") return
     val update = params.optJSONObject("update") ?: return
     val emit = onEvent ?: return
-    when (update.optString("sessionUpdate")) {
+    val kind = update.optString("sessionUpdate")
+    if (suppressingReplay && kind in setOf(
+        "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "notice"
+      )
+    ) {
+      return
+    }
+    when (kind) {
       "agent_message_chunk" -> emit(AcpEvent.AgentText(contentText(update.opt("content"))))
       "agent_thought_chunk" -> emit(AcpEvent.AgentThought(contentText(update.opt("content"))))
       "tool_call" -> emit(AcpEvent.ToolCall(
@@ -283,7 +418,20 @@ class AcpEngine {
         title = update.optString("title"),
         description = update.optString("description").ifBlank { null }
       ))
-      "current_mode_update" -> emit(AcpEvent.ModeChanged(update.optString("currentModeId")))
+      "current_model_update" -> {
+        val modelId = update.optString("currentModelId").ifBlank { update.optString("modelId") }
+        if (modelId.isNotBlank()) {
+          session = session?.copy(currentModel = modelId)
+          emit(AcpEvent.ModelChanged(modelId))
+        }
+      }
+      "current_mode_update" -> {
+        val modeId = update.optString("currentModeId")
+        if (modeId.isNotBlank()) {
+          session = session?.copy(currentMode = modeId)
+          emit(AcpEvent.ModeChanged(modeId))
+        }
+      }
       "config_option_update" -> {
         val options = parseOptions(update.optJSONArray("configOptions"))
         if (options.isNotEmpty()) updateOptions(options)
@@ -315,10 +463,10 @@ class AcpEngine {
     return AcpSession(
       id = obj.optString("sessionId"),
       options = options,
-      models = if (modelOption != null) modelOption.choices else models,
-      currentModel = modelOption?.current ?: modelsObj?.optString("currentModelId"),
-      modes = if (modeOption != null) modeOption.choices else modes,
-      currentMode = modeOption?.current ?: modesObj?.optString("currentModeId")
+      models = if (modelOption != null && modelOption.choices.isNotEmpty()) modelOption.choices else models,
+      currentModel = modelOption?.current?.ifBlank { null } ?: modelsObj?.optString("currentModelId")?.ifBlank { null },
+      modes = if (modeOption != null && modeOption.choices.isNotEmpty()) modeOption.choices else modes,
+      currentMode = modeOption?.current?.ifBlank { null } ?: modesObj?.optString("currentModeId")?.ifBlank { null }
     )
   }
 
