@@ -192,15 +192,23 @@ object Debian {
     val error: Exception? = null
   )
 
-  private fun runPreflightAttempt(c: Context, noSeccomp: Boolean): PreflightResult {
+  private fun runPreflightAttempt(
+    c: Context,
+    noSeccomp: Boolean,
+    verbose: Boolean = false,
+    targetCmd: List<String> = listOf("/system/bin/echo", "probe-ok")
+  ): PreflightResult {
     var p: Process? = null
     val argv = ArrayList<String>()
     argv.add(prootPath(c).absolutePath)
+    if (verbose) {
+      argv.add("-v")
+      argv.add("9")
+    }
     argv.add("-0")
     argv.add("--link2symlink")
     argv.add("--kill-on-exit")
-    argv.add("/system/bin/echo")
-    argv.add("probe-ok")
+    argv.addAll(targetCmd)
     return try {
       val pb = ProcessBuilder(argv)
       pb.redirectErrorStream(true)
@@ -209,6 +217,7 @@ object Debian {
       env["PROOT_TMP_DIR"] = File(dir(c), "tmp").absolutePath
       env["LD_LIBRARY_PATH"] = ldLibraryPath(c)
       if (noSeccomp) env["PROOT_NO_SECCOMP"] = "1" else env.remove("PROOT_NO_SECCOMP")
+      if (verbose) env["PROOT_VERBOSE"] = "9" else env.remove("PROOT_VERBOSE")
       env["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
       p = pb.start()
       val finished = p.waitFor(20, TimeUnit.SECONDS)
@@ -226,19 +235,38 @@ object Debian {
     }
   }
 
+  private fun isPreflightSuccess(res: PreflightResult, marker: String): Boolean =
+    !res.timedOut && res.error == null && res.rc == 0 && res.output.contains(marker, ignoreCase = true)
+
   fun preflightProot(c: Context, progress: (String) -> Unit): Boolean {
     ensureDirs(c)
     var usedNoSeccomp = useNoSeccomp(c)
     var res = runPreflightAttempt(c, usedNoSeccomp)
-    var ok = !res.timedOut && res.error == null && res.rc == 0 && res.output.contains("probe-ok")
+    var ok = isPreflightSuccess(res, "probe-ok")
 
     if (!ok && !usedNoSeccomp && !res.timedOut && res.error == null && needsNoSeccompFallback(res.rc, res.output)) {
       say(progress, "kernel seccomp workaround needed — retrying with PROOT_NO_SECCOMP=1...")
       usedNoSeccomp = true
       res = runPreflightAttempt(c, noSeccomp = true)
-      ok = !res.timedOut && res.error == null && res.rc == 0 && res.output.contains("probe-ok")
+      ok = isPreflightSuccess(res, "probe-ok")
       if (ok) {
         writeMarker(noSeccompMarker(c), "1\n")
+      }
+    }
+
+    if (!ok && !res.timedOut && res.error == null) {
+      val selfCmd = listOf(prootPath(c).absolutePath, "--version")
+      var selfRes = runPreflightAttempt(c, usedNoSeccomp, targetCmd = selfCmd)
+      var selfOk = isPreflightSuccess(selfRes, "proot")
+      if (!selfOk && !usedNoSeccomp && !selfRes.timedOut && selfRes.error == null && needsNoSeccompFallback(selfRes.rc, selfRes.output)) {
+        usedNoSeccomp = true
+        selfRes = runPreflightAttempt(c, noSeccomp = true, targetCmd = selfCmd)
+        selfOk = isPreflightSuccess(selfRes, "proot")
+        if (selfOk) writeMarker(noSeccompMarker(c), "1\n")
+      }
+      if (selfOk) {
+        res = selfRes
+        ok = true
       }
     }
 
@@ -248,19 +276,30 @@ object Debian {
       return true
     }
 
+    val diagOutput = buildString {
+      append(res.output)
+      if (!res.timedOut && res.error == null) {
+        val vRes = runPreflightAttempt(c, usedNoSeccomp, verbose = true)
+        val vTail = vRes.output.trim().let { if (it.length <= 3000) it else it.substring(it.length - 3000) }
+        if (vTail.isNotBlank()) {
+          append("\n--- verbose (-v 9) ---\n").append(vTail)
+        }
+      }
+    }
+
     when {
       res.error != null -> {
         val e = res.error!!
-        writePreflightReport(c, "exception=${e.javaClass.simpleName}: ${e.message}", res.argv, "", usedNoSeccomp)
+        writePreflightReport(c, "exception=${e.javaClass.simpleName}: ${e.message}", res.argv, diagOutput, usedNoSeccomp)
         say(progress, "proot host preflight failed: ${e.javaClass.simpleName}")
       }
       res.timedOut -> {
-        writePreflightReport(c, "timeout after 20 seconds", res.argv, res.output, usedNoSeccomp)
+        writePreflightReport(c, "timeout after 20 seconds", res.argv, diagOutput, usedNoSeccomp)
         say(progress, "proot host preflight timed out")
       }
       else -> {
         val failure = preflightFailureLabel(res.rc)
-        writePreflightReport(c, "exit=${res.rc} ($failure)", res.argv, res.output, usedNoSeccomp)
+        writePreflightReport(c, "exit=${res.rc} ($failure)", res.argv, diagOutput, usedNoSeccomp)
         say(progress, "proot host preflight failed: $failure")
       }
     }
@@ -631,11 +670,10 @@ object Debian {
     ensureDirs(c)
     if (!extracted(c)) {
       say(progress, "Debian rootfs not installed yet — running proot host preflight...")
+      File(dir(c), "probe-report.txt").delete()
       return try {
         unpackBinaries(c)
-        val ok = preflightProot(c, progress)
-        if (ok) File(dir(c), "probe-report.txt").delete()
-        ok
+        preflightProot(c, progress)
       } catch (e: Exception) {
         say(progress, "proot host preflight failed: ${e.message}")
         false
