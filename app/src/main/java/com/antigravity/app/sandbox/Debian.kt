@@ -47,6 +47,16 @@ object Debian {
 
   fun probeOk(c: Context): Boolean = File(dir(c), ".probe").exists()
 
+  private fun noSeccompMarker(c: Context): File = File(dir(c), ".no-seccomp")
+
+  fun useNoSeccomp(c: Context): Boolean = noSeccompMarker(c).isFile
+
+  private fun needsNoSeccompFallback(rc: Int, output: String): Boolean =
+    rc == 159 ||
+      output.contains("PROOT_NO_SECCOMP", ignoreCase = true) ||
+      output.contains("1202161") ||
+      output.contains("Operation not permitted", ignoreCase = true)
+
   fun aptReady(c: Context): Boolean {
     val root = rootfsDir(c)
     return File(dir(c), ".apt-ready").isFile &&
@@ -174,53 +184,87 @@ object Debian {
   private fun ldLibraryPath(c: Context): String =
     "${nativeLibDir(c).absolutePath}:${libDir(c).absolutePath}"
 
-  fun preflightProot(c: Context, progress: (String) -> Unit): Boolean {
-    ensureDirs(c)
+  private data class PreflightResult(
+    val rc: Int,
+    val output: String,
+    val timedOut: Boolean,
+    val argv: List<String>,
+    val error: Exception? = null
+  )
+
+  private fun runPreflightAttempt(c: Context, noSeccomp: Boolean): PreflightResult {
     var p: Process? = null
     val argv = ArrayList<String>()
-    try {
-      argv.add(prootPath(c).absolutePath)
-      argv.add("-0")
-      argv.add("--link2symlink")
-      argv.add("--kill-on-exit")
-      argv.add("/system/bin/echo")
-      argv.add("probe-ok")
+    argv.add(prootPath(c).absolutePath)
+    argv.add("-0")
+    argv.add("--link2symlink")
+    argv.add("--kill-on-exit")
+    argv.add("/system/bin/echo")
+    argv.add("probe-ok")
+    return try {
       val pb = ProcessBuilder(argv)
       pb.redirectErrorStream(true)
       val env = pb.environment()
       env["PROOT_LOADER"] = loaderPath(c).absolutePath
       env["PROOT_TMP_DIR"] = File(dir(c), "tmp").absolutePath
       env["LD_LIBRARY_PATH"] = ldLibraryPath(c)
-      env.remove("PROOT_NO_SECCOMP")
+      if (noSeccomp) env["PROOT_NO_SECCOMP"] = "1" else env.remove("PROOT_NO_SECCOMP")
       env["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
       p = pb.start()
       val finished = p.waitFor(20, TimeUnit.SECONDS)
       if (!finished) {
         p.destroyForcibly()
         p.waitFor(2, TimeUnit.SECONDS)
-        writePreflightReport(c, "timeout after 20 seconds", argv, readAll(p.inputStream))
-        say(progress, "proot host preflight timed out")
-        return false
-      }
-      val output = readAll(p.inputStream)
-      val rc = p.exitValue()
-      val ok = rc == 0 && output.contains("probe-ok")
-      if (ok) {
-        File(dir(c), "preflight-report.txt").delete()
-        say(progress, "proot host preflight passed")
+        PreflightResult(-1, readAll(p.inputStream), timedOut = true, argv = argv)
       } else {
-        val failure = preflightFailureLabel(rc)
-        writePreflightReport(c, "exit=$rc ($failure)", argv, output)
-        say(progress, "proot host preflight failed: $failure")
+        PreflightResult(p.exitValue(), readAll(p.inputStream), timedOut = false, argv = argv)
       }
-      return ok
     } catch (e: Exception) {
-      writePreflightReport(c, "exception=${e.javaClass.simpleName}: ${e.message}", argv, "")
-      say(progress, "proot host preflight failed: ${e.javaClass.simpleName}")
-      return false
+      PreflightResult(-1, "", timedOut = false, argv = argv, error = e)
     } finally {
       if (p != null && p.isAlive) p.destroyForcibly()
     }
+  }
+
+  fun preflightProot(c: Context, progress: (String) -> Unit): Boolean {
+    ensureDirs(c)
+    var usedNoSeccomp = useNoSeccomp(c)
+    var res = runPreflightAttempt(c, usedNoSeccomp)
+    var ok = !res.timedOut && res.error == null && res.rc == 0 && res.output.contains("probe-ok")
+
+    if (!ok && !usedNoSeccomp && !res.timedOut && res.error == null && needsNoSeccompFallback(res.rc, res.output)) {
+      say(progress, "kernel seccomp workaround needed — retrying with PROOT_NO_SECCOMP=1...")
+      usedNoSeccomp = true
+      res = runPreflightAttempt(c, noSeccomp = true)
+      ok = !res.timedOut && res.error == null && res.rc == 0 && res.output.contains("probe-ok")
+      if (ok) {
+        writeMarker(noSeccompMarker(c), "1\n")
+      }
+    }
+
+    if (ok) {
+      File(dir(c), "preflight-report.txt").delete()
+      say(progress, if (usedNoSeccomp) "proot host preflight passed (PROOT_NO_SECCOMP=1)" else "proot host preflight passed")
+      return true
+    }
+
+    when {
+      res.error != null -> {
+        val e = res.error!!
+        writePreflightReport(c, "exception=${e.javaClass.simpleName}: ${e.message}", res.argv, "", usedNoSeccomp)
+        say(progress, "proot host preflight failed: ${e.javaClass.simpleName}")
+      }
+      res.timedOut -> {
+        writePreflightReport(c, "timeout after 20 seconds", res.argv, res.output, usedNoSeccomp)
+        say(progress, "proot host preflight timed out")
+      }
+      else -> {
+        val failure = preflightFailureLabel(res.rc)
+        writePreflightReport(c, "exit=${res.rc} ($failure)", res.argv, res.output, usedNoSeccomp)
+        say(progress, "proot host preflight failed: $failure")
+      }
+    }
+    return false
   }
 
   private fun preflightFailureLabel(rc: Int): String = when (rc) {
@@ -231,7 +275,7 @@ object Debian {
     else -> if (rc < 0) "process did not return an exit status" else "process exited unsuccessfully"
   }
 
-  private fun writePreflightReport(c: Context, result: String, argv: List<String>, output: String) {
+  private fun writePreflightReport(c: Context, result: String, argv: List<String>, output: String, noSeccomp: Boolean) {
     try {
       val report = buildString {
         append("result: ").append(result).append('\n')
@@ -239,6 +283,7 @@ object Debian {
         append("PROOT_LOADER: ").append(loaderPath(c).absolutePath).append('\n')
         append("PROOT_TMP_DIR: ").append(File(dir(c), "tmp").absolutePath).append('\n')
         append("LD_LIBRARY_PATH: ").append(ldLibraryPath(c)).append('\n')
+        append("PROOT_NO_SECCOMP: ").append(if (noSeccomp) "1" else "unset").append('\n')
         append("output:\n").append(output)
       }
       writeText(File(dir(c), "preflight-report.txt"), report)
@@ -516,7 +561,7 @@ object Debian {
     e["PROOT_TMP_DIR"] = File(dir(c), "tmp").absolutePath
     e["LD_LIBRARY_PATH"] = ldLibraryPath(c)
     e["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
-    e.remove("PROOT_NO_SECCOMP")
+    if (useNoSeccomp(c)) e["PROOT_NO_SECCOMP"] = "1" else e.remove("PROOT_NO_SECCOMP")
 
     val pp = ProxyServer.ensureStarted(c)
     if (pp > 0) {
@@ -584,10 +629,29 @@ object Debian {
 
   fun probe(c: Context, progress: (String) -> Unit): Boolean {
     ensureDirs(c)
+    if (!extracted(c)) {
+      say(progress, "Debian rootfs not installed yet — running proot host preflight...")
+      return try {
+        unpackBinaries(c)
+        val ok = preflightProot(c, progress)
+        if (ok) File(dir(c), "probe-report.txt").delete()
+        ok
+      } catch (e: Exception) {
+        say(progress, "proot host preflight failed: ${e.message}")
+        false
+      }
+    }
     return try {
       val out = StringBuilder()
-      val rc = runGuest(c, "echo probe-ok", out, 30)
-      val ok = rc == 0 && out.toString().contains("probe-ok")
+      var rc = runGuest(c, "echo probe-ok", out, 30)
+      var ok = rc == 0 && out.toString().contains("probe-ok")
+      if (!ok && !useNoSeccomp(c) && needsNoSeccompFallback(rc, out.toString())) {
+        say(progress, "retrying guest proot probe with PROOT_NO_SECCOMP=1...")
+        writeMarker(noSeccompMarker(c), "1\n")
+        out.setLength(0)
+        rc = runGuest(c, "echo probe-ok", out, 30)
+        ok = rc == 0 && out.toString().contains("probe-ok")
+      }
       if (ok) {
         writeMarker(File(dir(c), ".probe"), "ok\n")
         File(dir(c), "probe-report.txt").delete()
@@ -595,7 +659,7 @@ object Debian {
       } else {
         File(dir(c), ".probe").delete()
         try {
-          val rep = "proot probe failed  rc=$rc\nargv: ${prootArgv(c, "echo probe-ok").joinToString(" ")}\noutput:\n$out\n"
+          val rep = "proot probe failed  rc=$rc\nargv: ${prootArgv(c, "echo probe-ok").joinToString(" ")}\nPROOT_NO_SECCOMP: ${if (useNoSeccomp(c)) "1" else "unset"}\noutput:\n$out\n"
           writeText(File(dir(c), "probe-report.txt"), rep)
         } catch (_: Exception) {}
         say(progress, "proot probe failed (rc=$rc): $out")
