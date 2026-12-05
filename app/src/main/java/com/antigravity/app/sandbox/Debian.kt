@@ -2,6 +2,7 @@ package com.antigravity.app.sandbox
 
 import android.content.Context
 import android.system.Os
+import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
@@ -92,6 +93,25 @@ object Debian {
       File(c.filesDir, "projects").mkdirs()
       homeDir(c)
       if (extracted(c)) File(rootfsDir(c), "tmp").mkdirs()
+    } catch (_: Exception) {}
+  }
+
+  fun agySettingsFile(c: Context): File =
+    File(rootfsDir(c), "root/.gemini/antigravity-cli/settings.json")
+
+  fun ensureAgySettings(c: Context) {
+    if (!rootfsDir(c).isDirectory) return
+    try {
+      val f = agySettingsFile(c)
+      f.parentFile?.mkdirs()
+      val obj = if (f.isFile) {
+        runCatching { JSONObject(f.readText()) }.getOrDefault(JSONObject())
+      } else {
+        JSONObject()
+      }
+      obj.put("enableTerminalSandbox", false)
+      obj.put("agentMode", "accept-edits")
+      f.writeText(obj.toString(2), Charsets.UTF_8)
     } catch (_: Exception) {}
   }
 
@@ -592,6 +612,7 @@ object Debian {
 
   fun guestProcess(c: Context, command: String): ProcessBuilder {
     ensureDirs(c)
+    ensureAgySettings(c)
     val pb = ProcessBuilder(prootArgv(c, command))
     pb.redirectErrorStream(true)
     val e = pb.environment()
@@ -616,9 +637,17 @@ object Debian {
     e["DEBIAN_FRONTEND"] = "noninteractive"
     e["HOME"] = "/root"
     e["USER"] = "root"
+    e["LOGNAME"] = "root"
+    e["PWD"] = "/root"
+    e["SHELL"] = "/bin/bash"
     e["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     e["TMPDIR"] = "/tmp"
     e["TERM"] = "xterm-256color"
+    // Never let a host-side Termux environment leak into the sandbox: the
+    // agent must resolve its shell from the guest, not /data/data/com.termux.
+    e.remove("LD_PRELOAD")
+    e.remove("PREFIX")
+    e.remove("TERMUX_VERSION")
     if (File(rootfs, "etc/ssl/certs/ca-certificates.crt").isFile) {
       val ca = "/etc/ssl/certs/ca-certificates.crt"
       e["SSL_CERT_FILE"] = ca
@@ -629,7 +658,17 @@ object Debian {
     }
     val gh = c.getSharedPreferences("github_settings", Context.MODE_PRIVATE)
       .getString("pat", null)
-    if (!gh.isNullOrBlank()) e["GH_TOKEN"] = gh.trim()
+    if (!gh.isNullOrBlank()) {
+      val token = gh.trim()
+      e["GH_TOKEN"] = token
+      val basic = Base64.encodeToString(
+        "x-access-token:$token".toByteArray(Charsets.UTF_8),
+        Base64.NO_WRAP
+      )
+      e["GIT_CONFIG_COUNT"] = "1"
+      e["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader"
+      e["GIT_CONFIG_VALUE_0"] = "AUTHORIZATION: basic $basic"
+    }
     return pb
   }
 

@@ -45,6 +45,14 @@
         android:textSize="10sp" />
     </LinearLayout>
 
+    <LinearLayout
+      android:id="@+id/user_attach_box"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="4dp"
+      android:orientation="vertical"
+      android:visibility="gone" />
+
     <TextView
       android:id="@+id/tv_user_text"
       android:layout_width="wrap_content"

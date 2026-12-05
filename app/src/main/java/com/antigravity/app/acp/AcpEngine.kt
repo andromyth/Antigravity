@@ -25,6 +25,22 @@ data class AcpOption(
   val description: String? = null
 )
 
+/**
+ * One file riding a prompt. Exactly one payload is normally set:
+ * - [dataBase64] + image mime -> ACP `image` block
+ * - [text]                    -> ACP `resource` block with inline text
+ * - [workspacePath]           -> ACP `resource_link` the agent can open
+ * - [dataBase64] otherwise    -> ACP `resource` block with a binary blob
+ */
+data class PromptFile(
+  val name: String,
+  val mimeType: String,
+  val text: String? = null,
+  val dataBase64: String? = null,
+  val workspacePath: String? = null,
+  val size: Long = 0
+)
+
 data class AcpSession(
   val id: String,
   val options: List<AcpOption>,
@@ -137,18 +153,45 @@ class AcpEngine {
       }
     }
 
-    if (!config.apiKey.isNullOrBlank() && authMethods.contains("gemini-api-key")) {
-      runCatching {
-        c.request("authenticate", JSONObject().apply {
-          put("methodId", "gemini-api-key")
-          put("_meta", JSONObject().put("apiKey", config.apiKey))
-        })
-      }.onFailure { err ->
-        onEvent(AcpEvent.Notice("warn", "API key auth warning", err.message))
+    var authWarning: String? = null
+    var authAttempted = false
+    if (!config.apiKey.isNullOrBlank()) {
+      if (authMethods.isNotEmpty() && !authMethods.contains("gemini-api-key")) {
+        authWarning =
+          "agy did not offer Gemini API key authentication (available: ${authMethods.joinToString(", ")})."
+      } else {
+        authAttempted = true
+        try {
+          c.request("authenticate", JSONObject().apply {
+            put("methodId", "gemini-api-key")
+            put("_meta", JSONObject().put("apiKey", config.apiKey))
+          })
+        } catch (e: Exception) {
+          authWarning = "Gemini API key authentication failed: ${e.message ?: e.javaClass.simpleName}"
+        }
       }
     }
 
-    val parsed = openOrResumeSession(c, config.cwd, config.resumeSessionId, config.suppressReplayOnLoad)
+    val parsed = try {
+      openOrResumeSession(c, config.cwd, config.resumeSessionId, config.suppressReplayOnLoad)
+    } catch (e: Exception) {
+      val detail = e.message ?: e.javaClass.simpleName
+      if (authWarning != null) {
+        throw AcpException(-32000, "$authWarning Session failed: $detail")
+      }
+      val lower = detail.lowercase()
+      if (lower.contains("authentication required") || lower.contains("not authenticated") || lower.contains("unauthorized")) {
+        throw AcpException(
+          -32000,
+          "agy is not signed in. Enter a Gemini API key, sign in with Google inside the Debian sandbox, " +
+            "or use the Termux relay. ($detail)"
+        )
+      }
+      throw e
+    }
+    if (authWarning != null && authAttempted) {
+      onEvent(AcpEvent.Notice("warn", "API key not used", authWarning))
+    }
     session = parsed
 
     applyInitialPreferences(config.model, config.mode, config.effort, config.extraOptions)
@@ -261,24 +304,88 @@ class AcpEngine {
     return parseSession(created)
   }
 
-  suspend fun prompt(text: String) {
+  suspend fun prompt(text: String, files: List<PromptFile> = emptyList()) {
     val c = client ?: throw AcpException(-32000, "Not connected")
     val s = session ?: throw AcpException(-32000, "No session")
     try {
+      val prompt = JSONArray()
+      val composed = composePromptText(text, files)
+      if (composed.isNotBlank()) {
+        prompt.put(JSONObject().apply {
+          put("type", "text")
+          put("text", composed)
+        })
+      }
+      for (file in files) {
+        fileBlock(file)?.let { prompt.put(it) }
+      }
       val result = c.request("session/prompt", JSONObject().apply {
         put("sessionId", s.id)
-        put("prompt", JSONArray().apply {
-          put(JSONObject().apply {
-            put("type", "text")
-            put("text", text)
-          })
-        })
+        put("prompt", prompt)
       }, 0)
       onEvent?.invoke(AcpEvent.PromptDone(result.optString("stopReason", "end_turn")))
     } catch (e: AcpException) {
       onEvent?.invoke(AcpEvent.Error(e.message ?: "Prompt failed"))
     }
   }
+
+  private fun composePromptText(text: String, files: List<PromptFile>): String {
+    if (files.isEmpty()) return text
+    val sb = StringBuilder()
+    if (text.isNotBlank()) sb.append(text.trim()).append("\n\n")
+    sb.append("[Attached files]\n")
+    for (file in files) {
+      sb.append("- ").append(file.name)
+        .append(" (").append(file.mimeType).append(", ").append(file.size).append(" bytes")
+      file.workspacePath?.let { sb.append(", workspace path: ").append(it) }
+      sb.append(")\n")
+    }
+    if (text.isBlank()) sb.insert(0, "Please inspect the attached file(s).\n\n")
+    return sb.toString().trim()
+  }
+
+  private fun fileBlock(file: PromptFile): JSONObject? {
+    val uri = file.workspacePath?.let { fileUri(it) }
+      ?: ("file://" + file.name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+    return when {
+      file.mimeType.startsWith("image/") && file.dataBase64 != null ->
+        JSONObject().apply {
+          put("type", "image")
+          put("data", file.dataBase64)
+          put("mimeType", file.mimeType)
+        }
+      file.text != null ->
+        JSONObject().apply {
+          put("type", "resource")
+          put("resource", JSONObject().apply {
+            put("uri", uri)
+            put("mimeType", file.mimeType)
+            put("text", file.text)
+          })
+        }
+      file.workspacePath != null ->
+        JSONObject().apply {
+          put("type", "resource_link")
+          put("uri", fileUri(file.workspacePath))
+          put("name", file.name)
+          put("mimeType", file.mimeType)
+          put("size", file.size)
+        }
+      file.dataBase64 != null ->
+        JSONObject().apply {
+          put("type", "resource")
+          put("resource", JSONObject().apply {
+            put("uri", uri)
+            put("mimeType", file.mimeType)
+            put("blob", file.dataBase64)
+          })
+        }
+      else -> null
+    }
+  }
+
+  private fun fileUri(path: String): String =
+    if (path.startsWith("file://")) path else "file://$path"
 
   fun cancel() {
     val c = client ?: return

@@ -3,19 +3,30 @@ package com.antigravity.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.text.method.LinkMovementMethod
+import android.util.Base64
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import coil.load
 import com.antigravity.app.data.ArtifactManager
+import com.antigravity.app.data.Attachments
 import com.antigravity.app.data.AuthRepository
+import com.antigravity.app.data.ChatAttachment
 import com.antigravity.app.data.ConversationStore
 import com.antigravity.app.data.CreateRequest
 import com.antigravity.app.data.InputPart
@@ -26,7 +37,9 @@ import com.antigravity.app.ui.AppSheet
 import com.antigravity.app.util.Markdown
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.common.api.ApiException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -53,6 +66,17 @@ class MainActivity : AppCompatActivity() {
   private lateinit var input: EditText
   private lateinit var btnPalette: TextView
   private lateinit var btnSend: TextView
+
+  // Attachments
+  private lateinit var btnAttach: TextView
+  private lateinit var attachScroll: HorizontalScrollView
+  private lateinit var attachSlot: LinearLayout
+  private val pendingAttachments = mutableListOf<ChatAttachment>()
+  private var attaching = false
+
+  private val attachPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    if (!uris.isNullOrEmpty()) addAttachments(uris)
+  }
 
   private lateinit var emptyHero: LinearLayout
   private lateinit var heroTitle: TextView
@@ -134,6 +158,9 @@ class MainActivity : AppCompatActivity() {
     input = findViewById(R.id.input)
     btnPalette = findViewById(R.id.btn_palette)
     btnSend = findViewById(R.id.btn_send)
+    btnAttach = findViewById(R.id.btn_attach)
+    attachScroll = findViewById(R.id.attach_scroll)
+    attachSlot = findViewById(R.id.attach_slot)
 
     emptyHero = findViewById(R.id.empty_hero)
     heroTitle = findViewById(R.id.hero_title)
@@ -188,6 +215,17 @@ class MainActivity : AppCompatActivity() {
 
     btnArtifacts.setOnClickListener { showArtifacts() }
 
+    btnAttach.setOnClickListener {
+      AppSheet.haptic(it)
+      if (pendingAttachments.size >= Attachments.MAX_ATTACHMENTS) {
+        Toast.makeText(this, "Up to ${Attachments.MAX_ATTACHMENTS} files per message", Toast.LENGTH_SHORT).show()
+      } else {
+        runCatching { attachPicker.launch(arrayOf("*/*")) }
+          .onFailure { Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show() }
+      }
+    }
+    AppSheet.attachPress(btnAttach)
+
     btnPalette.setOnClickListener {
       AppSheet.haptic(it)
       showMenuSheet()
@@ -204,9 +242,12 @@ class MainActivity : AppCompatActivity() {
         refreshUi()
       } else {
         val text = input.text.toString().trim()
-        if (text.isNotEmpty()) {
+        val attachments = pendingAttachments.toList()
+        if (text.isNotEmpty() || attachments.isNotEmpty()) {
           input.text.clear()
-          send(text)
+          pendingAttachments.clear()
+          renderAttachTray()
+          send(text, attachments)
         }
       }
     }
@@ -411,17 +452,216 @@ class MainActivity : AppCompatActivity() {
   /**
    * Adds the user command to the right in a Yellow Box.
    */
-  private fun addUserMessageBubble(commandText: String) {
+  private fun addUserMessageBubble(commandText: String, attachments: List<ChatAttachment> = emptyList()) {
     emptyHero.visibility = View.GONE
     val view = layoutInflater.inflate(R.layout.item_chat_user, chatContainer, false)
     val tvText = view.findViewById<TextView>(R.id.tv_user_text)
     val tvTime = view.findViewById<TextView>(R.id.tv_user_time)
+    val attachBox = view.findViewById<LinearLayout>(R.id.user_attach_box)
 
     tvText.text = commandText
+    tvText.visibility = if (commandText.isBlank()) View.GONE else View.VISIBLE
     tvTime.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    renderUserAttachments(attachBox, attachments)
 
     chatContainer.addView(view)
     if (pinnedBottom) scrollToEnd(immediate = false)
+  }
+
+  // ------------------------------------------------------------------ Attachments
+
+  private fun dp(value: Int): Int = AppSheet.dp(this, value)
+
+  private fun shortAttachmentName(name: String): String =
+    if (name.length <= 14) name else name.take(12) + "…"
+
+  private fun addAttachments(uris: List<Uri>) {
+    if (attaching) return
+    attaching = true
+    lifecycleScope.launch {
+      val result = withContext(Dispatchers.IO) {
+        val added = mutableListOf<ChatAttachment>()
+        val errors = mutableListOf<String>()
+        var total = pendingAttachments.sumOf { it.size }
+        for (uri in uris) {
+          if (pendingAttachments.size + added.size >= Attachments.MAX_ATTACHMENTS) {
+            errors.add("Up to ${Attachments.MAX_ATTACHMENTS} files per message")
+            break
+          }
+          try {
+            val attachment = Attachments.fromUri(this@MainActivity, uri)
+            if (total + attachment.size > Attachments.MAX_BATCH_BYTES) {
+              File(attachment.localPath).delete()
+              errors.add("Attachments exceed the 50 MB total limit")
+              break
+            }
+            total += attachment.size
+            added.add(attachment)
+          } catch (e: Exception) {
+            errors.add(e.message ?: "Could not read a selected file")
+          }
+        }
+        added to errors
+      }
+      attaching = false
+      if (result.first.isNotEmpty()) {
+        pendingAttachments.addAll(result.first)
+        renderAttachTray()
+      }
+      result.second.firstOrNull()?.let {
+        Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show()
+      }
+    }
+  }
+
+  private fun renderAttachTray() {
+    attachSlot.removeAllViews()
+    val chipSize = dp(64)
+    for (attachment in pendingAttachments) {
+      val chip = FrameLayout(this)
+      chip.layoutParams = LinearLayout.LayoutParams(chipSize, chipSize).apply {
+        marginEnd = dp(8)
+      }
+
+      if (attachment.kind == ChatAttachment.Kind.IMAGE && File(attachment.localPath).isFile) {
+        val image = ImageView(this)
+        image.scaleType = ImageView.ScaleType.CENTER_CROP
+        image.clipToOutline = true
+        image.background = getDrawable(R.drawable.bg_chip)
+        image.load(File(attachment.localPath))
+        chip.addView(image, FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+      } else {
+        val label = TextView(this)
+        label.text = "${Attachments.iconFor(attachment)}\n${shortAttachmentName(attachment.name)}"
+        label.textSize = 9f
+        label.gravity = Gravity.CENTER
+        label.maxLines = 3
+        label.setTextColor(getColor(R.color.chip_text))
+        label.background = getDrawable(R.drawable.bg_chip)
+        label.setPadding(dp(3), dp(3), dp(3), dp(3))
+        chip.addView(label, FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+      }
+
+      val remove = TextView(this)
+      remove.text = "✕"
+      remove.contentDescription = "Remove attachment"
+      remove.textSize = 11f
+      remove.gravity = Gravity.CENTER
+      remove.setTextColor(getColor(R.color.on_background))
+      remove.background = getDrawable(R.drawable.bg_chip)
+      val removeSize = dp(26)
+      remove.layoutParams = FrameLayout.LayoutParams(removeSize, removeSize, Gravity.TOP or Gravity.END).apply {
+        topMargin = dp(2)
+        marginEnd = dp(2)
+      }
+      remove.setOnClickListener {
+        AppSheet.haptic(it)
+        pendingAttachments.remove(attachment)
+        runCatching { File(attachment.localPath).delete() }
+        renderAttachTray()
+      }
+      chip.addView(remove)
+
+      attachSlot.addView(chip)
+    }
+    attachScroll.visibility = if (pendingAttachments.isEmpty()) View.GONE else View.VISIBLE
+  }
+
+  private fun renderUserAttachments(box: LinearLayout, attachments: List<ChatAttachment>) {
+    box.removeAllViews()
+    if (attachments.isEmpty()) {
+      box.visibility = View.GONE
+      return
+    }
+    box.visibility = View.VISIBLE
+    for (attachment in attachments) {
+      val file = File(attachment.localPath)
+      if (attachment.kind == ChatAttachment.Kind.IMAGE && file.isFile) {
+        val image = ImageView(this)
+        image.scaleType = ImageView.ScaleType.CENTER_CROP
+        image.clipToOutline = true
+        image.background = getDrawable(R.drawable.bg_chip)
+        image.load(file)
+        val width = dp(200)
+        val height = if (attachment.width > 0 && attachment.height > 0) {
+          (width.toLong() * attachment.height / attachment.width).toInt().coerceIn(dp(90), dp(260))
+        } else {
+          dp(150)
+        }
+        box.addView(image, LinearLayout.LayoutParams(width, height).apply {
+          bottomMargin = dp(6)
+        })
+      } else {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.background = getDrawable(R.drawable.bg_chip)
+        row.setPadding(dp(10), dp(7), dp(10), dp(7))
+
+        val icon = TextView(this)
+        icon.text = Attachments.iconFor(attachment)
+        icon.textSize = 15f
+
+        val label = TextView(this)
+        label.text = "${attachment.name}\n${Attachments.humanSize(attachment.size)}"
+        label.textSize = 11f
+        label.maxLines = 2
+        label.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        label.setTextColor(getColor(R.color.chat_user_yellow_text))
+
+        row.addView(icon)
+        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+          marginStart = dp(8)
+        })
+        box.addView(row, LinearLayout.LayoutParams(
+          dp(230),
+          ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) })
+      }
+    }
+  }
+
+  private fun buildInputParts(text: String, attachments: List<ChatAttachment>): List<InputPart> {
+    val parts = mutableListOf<InputPart>()
+    val promptText = text.ifBlank {
+      if (attachments.isNotEmpty()) "Please inspect the attached file(s)." else ""
+    }
+    if (promptText.isNotBlank()) parts.add(InputPart("text", text = promptText))
+    for (attachment in attachments) {
+      val file = File(attachment.localPath)
+      if (!file.isFile) continue
+      when (attachment.kind) {
+        ChatAttachment.Kind.IMAGE -> parts.add(
+          InputPart(
+            "image",
+            data = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP),
+            mimeType = attachment.mimeType
+          )
+        )
+        ChatAttachment.Kind.TEXT -> parts.add(
+          InputPart(
+            "text",
+            text = "[Attached file: ${attachment.name}]\n\n" +
+              Attachments.readTextCapped(file, Attachments.TEXT_INLINE_BYTES)
+          )
+        )
+        else -> parts.add(
+          InputPart(
+            "file",
+            data = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP),
+            mimeType = attachment.mimeType
+          )
+        )
+      }
+    }
+    if (parts.isEmpty()) parts.add(InputPart("text", text = "Please inspect the attached file(s)."))
+    return parts
   }
 
   /**
@@ -594,7 +834,7 @@ class MainActivity : AppCompatActivity() {
     sheet.pill("Cancel", AppSheet.QUIET)
   }
 
-  private fun send(text: String) {
+  private fun send(text: String, attachments: List<ChatAttachment> = emptyList()) {
     if (auth.getApiKey() == null) {
       promptForApiKey("Add a Gemini API key to run tasks.")
       return
@@ -602,19 +842,27 @@ class MainActivity : AppCompatActivity() {
     working = true
     pinnedBottom = true
     refreshUi()
-    addUserMessageBubble(text)
+    addUserMessageBubble(text, attachments)
 
     lifecycleScope.launch {
       if (conversationId == null) {
-        val title = text.trim().replace(Regex("\\s+"), " ").take(40)
+        val seed = text.ifBlank { attachments.firstOrNull()?.name ?: "New conversation" }
+        val title = seed.trim().replace(Regex("\\s+"), " ").take(40)
         val id = store.create(title)
         conversationIds.add(0, id)
         conversationId = id
         tvHeaderTitle.text = title
       }
-      store.addMessage(conversationId!!, "user", text)
+      val storedText = buildString {
+        append(text)
+        if (attachments.isNotEmpty()) {
+          if (isNotEmpty()) append("\n\n")
+          append(attachments.joinToString("\n") { "📎 ${it.name} (${Attachments.humanSize(it.size)})" })
+        }
+      }
+      store.addMessage(conversationId!!, "user", storedText)
       store.updateConversation(conversationId!!, status = "running")
-      val parts = listOf(InputPart("text", text = text))
+      val parts = withContext(Dispatchers.IO) { buildInputParts(text, attachments) }
       val req = CreateRequest(input = parts, environment = environmentId ?: "remote", previousInteractionId = interactionId, stream = true)
       var assistant = ""
       stepTypesByIndex.clear()

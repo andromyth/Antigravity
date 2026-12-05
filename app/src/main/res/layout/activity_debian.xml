@@ -21,6 +21,10 @@
       android:layout_width="match_parent" android:layout_height="wrap_content"
       android:text="Install Debian 12 (bookworm)"/>
 
+    <Button android:id="@+id/btn_login"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:text="Sign in with Google (agy acp --login)"/>
+
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
       android:orientation="horizontal">
       <Button android:id="@+id/btn_probe" android:layout_width="0dp" android:layout_height="wrap_content"

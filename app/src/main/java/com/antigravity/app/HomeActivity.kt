@@ -225,10 +225,7 @@ class HomeActivity : AppCompatActivity() {
               return@withContext false to "Debian Git environment is not ready. ${Debian.status(this@HomeActivity)}"
             }
           }
-          val command = "set -e; if [ -n \"\$GH_TOKEN\" ]; then " +
-            "AUTH=\$(printf %s \"x-access-token:\$GH_TOKEN\" | base64 -w0); " +
-            "git -c http.extraheader=\"AUTHORIZATION: basic \$AUTH\" clone -- ${shellQuote(remote)} ${shellQuote(guestTarget)}; " +
-            "else git clone -- ${shellQuote(remote)} ${shellQuote(guestTarget)}; fi"
+          val command = "set -e; git clone -- ${shellQuote(remote)} ${shellQuote(guestTarget)}"
           val output = StringBuilder()
           val code = Debian.runGuest(this@HomeActivity, command, output, 900)
           if (code == 0 && File(target, ".git").isDirectory) {

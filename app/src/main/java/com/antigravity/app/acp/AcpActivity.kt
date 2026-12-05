@@ -12,25 +12,35 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.method.LinkMovementMethod
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import coil.load
 import com.antigravity.app.R
+import com.antigravity.app.data.Attachments
+import com.antigravity.app.data.AuthRepository
+import com.antigravity.app.data.ChatAttachment
 import com.antigravity.app.data.GithubApi
 import com.antigravity.app.data.defaultClient
 import com.antigravity.app.github.GitRepoHelper
 import com.antigravity.app.github.GitRepoInfo
 import com.antigravity.app.github.GithubActivity
 import com.antigravity.app.sandbox.Debian
+import com.antigravity.app.sandbox.DebianActivity
 import com.antigravity.app.ui.AppSheet
 import com.antigravity.app.util.Markdown
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +111,17 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var chipModel: TextView
   private lateinit var btnSend: TextView
 
+  // Attachments
+  private lateinit var attachScroll: HorizontalScrollView
+  private lateinit var attachSlot: LinearLayout
+  private lateinit var btnAttach: TextView
+  private val pendingAttachments = mutableListOf<ChatAttachment>()
+  private var attaching = false
+
+  private val attachPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    if (!uris.isNullOrEmpty()) addAttachments(uris)
+  }
+
   // Session & Streaming State
   private lateinit var currentSession: StoredAcpSession
   private var needsContextSeed = false
@@ -116,6 +137,7 @@ class AcpActivity : AppCompatActivity() {
   private var connected = false
   private var connecting = false
   private var working = false
+  private var sandboxRecoveryAttempted = false
   private var pinnedBottom = true
   private var progScroll = false
   private var lastScrollY = 0
@@ -137,6 +159,7 @@ class AcpActivity : AppCompatActivity() {
 
   private val prefs by lazy { getSharedPreferences("acp_settings", Context.MODE_PRIVATE) }
   private val ghPrefs by lazy { getSharedPreferences("github_settings", Context.MODE_PRIVATE) }
+  private val authRepo by lazy { AuthRepository(this) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -201,20 +224,57 @@ class AcpActivity : AppCompatActivity() {
     chipEffort = findViewById(R.id.chip_effort)
     chipModel = findViewById(R.id.chip_model)
     btnSend = findViewById(R.id.btn_send)
+
+    attachScroll = findViewById(R.id.attach_scroll)
+    attachSlot = findViewById(R.id.attach_slot)
+    btnAttach = findViewById(R.id.btn_attach)
   }
 
   private fun initConnectionFields() {
     host.setText(prefs.getString("host", "127.0.0.1"))
     port.setText(prefs.getString("port", "8765"))
-    apiKey.setText(prefs.getString("api_key", ""))
-    cwd.setText(intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/data/data/com.termux/files/home"))
+    val acpKey = prefs.getString("api_key", "").orEmpty()
+    apiKey.setText(acpKey.ifBlank { authRepo.getApiKey().orEmpty() })
+    val savedCwd = intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/root/project") ?: "/root/project"
+    cwd.setText(savedCwd)
 
-    val savedCwd = cwd.text.toString().trim()
     val usesDebianWorkspace = savedCwd == "/root/project" || savedCwd.startsWith("/root/project/")
-    local.isChecked = intent.getBooleanExtra("local_debian", prefs.getBoolean("local_debian", false) || usesDebianWorkspace)
-    if (intent.hasExtra("local_debian")) prefs.edit().putBoolean("local_debian", local.isChecked).apply()
+    val intentLocal = if (intent.hasExtra("local_debian")) intent.getBooleanExtra("local_debian", false) else null
+
+    // The built-in Debian sandbox is the only runtime the app can fully
+    // configure (enableTerminalSandbox=false, /bin/bash). The Termux relay
+    // fails every run_command under Android's exec restrictions, so a fresh
+    // install — and any legacy install still on the untouched Termux default —
+    // starts in the sandbox. An explicit relay choice is respected.
+    val modeMigrated = prefs.getBoolean("workspace_mode_local_default", false)
+    var useLocal = intentLocal ?: (prefs.getBoolean("local_debian", true) || usesDebianWorkspace)
+    if (intentLocal == null && !modeMigrated) {
+      if (!prefs.contains("local_debian") || savedCwd == "/data/data/com.termux/files/home") {
+        useLocal = true
+      }
+      prefs.edit().putBoolean("workspace_mode_local_default", true).apply()
+    }
+    local.isChecked = useLocal
+
+    if (local.isChecked && (cwd.text.toString().trim().isBlank() || cwd.text.toString().trim().startsWith("/data/data/com.termux"))) {
+      cwd.setText("/root/project")
+    }
+    prefs.edit()
+      .putBoolean("local_debian", local.isChecked)
+      .putString("cwd", cwd.text.toString().trim())
+      .apply()
+
     local.setOnCheckedChangeListener { _, checked ->
       prefs.edit().putBoolean("local_debian", checked).apply()
+      val current = cwd.text.toString().trim()
+      if (checked) {
+        if (!current.startsWith("/root")) cwd.setText("/root/project")
+      } else {
+        if (current == "/root" || current.startsWith("/root/project")) {
+          cwd.setText("/data/data/com.termux/files/home")
+        }
+      }
+      prefs.edit().putString("cwd", cwd.text.toString().trim()).apply()
       refreshUi()
     }
 
@@ -421,20 +481,34 @@ class AcpActivity : AppCompatActivity() {
     }
     AppSheet.attachPress(chipModel)
 
+    btnAttach.setOnClickListener {
+      AppSheet.haptic(it)
+      if (pendingAttachments.size >= Attachments.MAX_ATTACHMENTS) {
+        Toast.makeText(this, "Up to ${Attachments.MAX_ATTACHMENTS} files per message", Toast.LENGTH_SHORT).show()
+      } else {
+        runCatching { attachPicker.launch(arrayOf("*/*")) }
+          .onFailure { Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show() }
+      }
+    }
+    AppSheet.attachPress(btnAttach)
+
     btnSend.setOnClickListener {
       AppSheet.haptic(it)
       if (working) {
         stopCurrentRun()
       } else {
         val text = input.text.toString().trim()
-        if (text.isEmpty()) return@setOnClickListener
+        val attachments = pendingAttachments.toList()
+        if (text.isEmpty() && attachments.isEmpty()) return@setOnClickListener
         if (!connected) {
           Toast.makeText(this, "Connect to agent first", Toast.LENGTH_SHORT).show()
           connectionPanel.visibility = View.VISIBLE
           return@setOnClickListener
         }
         input.text.clear()
-        dispatchPrompt(text)
+        pendingAttachments.clear()
+        renderAttachTray()
+        dispatchPrompt(text, attachments)
       }
     }
     AppSheet.attachPress(btnSend)
@@ -522,13 +596,238 @@ class AcpActivity : AppCompatActivity() {
     }
   }
 
-  private fun dispatchPrompt(text: String) {
+  // ------------------------------------------------------------------ Attachments
+
+  private fun dp(value: Int): Int = AppSheet.dp(this, value)
+
+  private fun shortAttachmentName(name: String): String =
+    if (name.length <= 14) name else name.take(12) + "…"
+
+  private fun addAttachments(uris: List<Uri>) {
+    if (attaching) return
+    attaching = true
+    lifecycleScope.launch {
+      val result = withContext(Dispatchers.IO) {
+        val added = mutableListOf<ChatAttachment>()
+        val errors = mutableListOf<String>()
+        var total = pendingAttachments.sumOf { it.size }
+        for (uri in uris) {
+          if (pendingAttachments.size + added.size >= Attachments.MAX_ATTACHMENTS) {
+            errors.add("Up to ${Attachments.MAX_ATTACHMENTS} files per message")
+            break
+          }
+          try {
+            val attachment = Attachments.fromUri(this@AcpActivity, uri)
+            if (total + attachment.size > Attachments.MAX_BATCH_BYTES) {
+              File(attachment.localPath).delete()
+              errors.add("Attachments exceed the 50 MB total limit")
+              break
+            }
+            total += attachment.size
+            added.add(attachment)
+          } catch (e: Exception) {
+            errors.add(e.message ?: "Could not read a selected file")
+          }
+        }
+        added to errors
+      }
+      attaching = false
+      if (result.first.isNotEmpty()) {
+        pendingAttachments.addAll(result.first)
+        renderAttachTray()
+      }
+      result.second.firstOrNull()?.let {
+        Toast.makeText(this@AcpActivity, it, Toast.LENGTH_LONG).show()
+      }
+    }
+  }
+
+  private fun renderAttachTray() {
+    attachSlot.removeAllViews()
+    val chipSize = dp(64)
+    for (attachment in pendingAttachments) {
+      val chip = FrameLayout(this)
+      chip.layoutParams = LinearLayout.LayoutParams(chipSize, chipSize).apply {
+        marginEnd = dp(8)
+      }
+
+      if (attachment.kind == ChatAttachment.Kind.IMAGE && File(attachment.localPath).isFile) {
+        val image = ImageView(this)
+        image.scaleType = ImageView.ScaleType.CENTER_CROP
+        image.clipToOutline = true
+        image.background = getDrawable(R.drawable.bg_chip)
+        image.load(File(attachment.localPath))
+        chip.addView(image, FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+      } else {
+        val label = TextView(this)
+        label.text = "${Attachments.iconFor(attachment)}\n${shortAttachmentName(attachment.name)}"
+        label.textSize = 9f
+        label.gravity = Gravity.CENTER
+        label.maxLines = 3
+        label.setTextColor(getColor(R.color.chip_text))
+        label.background = getDrawable(R.drawable.bg_chip)
+        label.setPadding(dp(3), dp(3), dp(3), dp(3))
+        chip.addView(label, FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+      }
+
+      val remove = TextView(this)
+      remove.text = "✕"
+      remove.contentDescription = "Remove attachment"
+      remove.textSize = 11f
+      remove.gravity = Gravity.CENTER
+      remove.setTextColor(getColor(R.color.on_background))
+      remove.background = getDrawable(R.drawable.bg_chip)
+      val removeSize = dp(26)
+      remove.layoutParams = FrameLayout.LayoutParams(removeSize, removeSize, Gravity.TOP or Gravity.END).apply {
+        topMargin = dp(2)
+        marginEnd = dp(2)
+      }
+      remove.setOnClickListener {
+        AppSheet.haptic(it)
+        pendingAttachments.remove(attachment)
+        runCatching { File(attachment.localPath).delete() }
+        renderAttachTray()
+      }
+      chip.addView(remove)
+
+      attachSlot.addView(chip)
+    }
+    attachScroll.visibility = if (pendingAttachments.isEmpty()) View.GONE else View.VISIBLE
+  }
+
+  private fun renderUserAttachments(box: LinearLayout, attachments: List<ChatAttachment>) {
+    box.removeAllViews()
+    if (attachments.isEmpty()) {
+      box.visibility = View.GONE
+      return
+    }
+    box.visibility = View.VISIBLE
+    for (attachment in attachments) {
+      val file = File(attachment.localPath)
+      if (attachment.kind == ChatAttachment.Kind.IMAGE && file.isFile) {
+        val image = ImageView(this)
+        image.scaleType = ImageView.ScaleType.CENTER_CROP
+        image.clipToOutline = true
+        image.background = getDrawable(R.drawable.bg_chip)
+        image.load(file)
+        val width = dp(200)
+        val height = if (attachment.width > 0 && attachment.height > 0) {
+          (width.toLong() * attachment.height / attachment.width).toInt().coerceIn(dp(90), dp(260))
+        } else {
+          dp(150)
+        }
+        box.addView(image, LinearLayout.LayoutParams(width, height).apply {
+          bottomMargin = dp(6)
+        })
+      } else {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.background = getDrawable(R.drawable.bg_chip)
+        row.setPadding(dp(10), dp(7), dp(10), dp(7))
+
+        val icon = TextView(this)
+        icon.text = Attachments.iconFor(attachment)
+        icon.textSize = 15f
+
+        val label = TextView(this)
+        label.text = "${attachment.name}\n${Attachments.humanSize(attachment.size)}"
+        label.textSize = 11f
+        label.maxLines = 2
+        label.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        label.setTextColor(getColor(R.color.chat_user_yellow_text))
+
+        row.addView(icon)
+        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+          marginStart = dp(8)
+        })
+        box.addView(row, LinearLayout.LayoutParams(
+          dp(230),
+          ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) })
+      }
+    }
+  }
+
+  private fun buildPromptFiles(
+    attachments: List<ChatAttachment>,
+    cwdValue: String,
+    useLocalDebian: Boolean
+  ): List<PromptFile> {
+    if (attachments.isEmpty()) return emptyList()
+    val workspace = Attachments.workspaceHostDir(this, cwdValue, useLocalDebian)
+    val files = mutableListOf<PromptFile>()
+    for (attachment in attachments) {
+      val file = File(attachment.localPath)
+      if (!file.isFile) continue
+      when {
+        attachment.kind == ChatAttachment.Kind.IMAGE -> {
+          val encoded = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+          val workspacePath = workspace?.let {
+            runCatching { guestPathFor(cwdValue, Attachments.copyIntoWorkspace(attachment, it)) }.getOrNull()
+          }
+          files.add(PromptFile(
+            attachment.name,
+            attachment.mimeType,
+            dataBase64 = encoded,
+            workspacePath = workspacePath,
+            size = attachment.size
+          ))
+        }
+        attachment.kind == ChatAttachment.Kind.TEXT -> {
+          val inline = if (attachment.size <= Attachments.TEXT_INLINE_BYTES || workspace == null) {
+            Attachments.readTextCapped(file, Attachments.TEXT_INLINE_BYTES)
+          } else {
+            null
+          }
+          // Always stage text into the workspace when available so the agent can
+          // edit the real file, while still inlining small content for context.
+          val workspacePath = workspace?.let {
+            runCatching { guestPathFor(cwdValue, Attachments.copyIntoWorkspace(attachment, it)) }.getOrNull()
+          }
+          files.add(PromptFile(
+            attachment.name,
+            attachment.mimeType,
+            text = inline,
+            workspacePath = workspacePath,
+            size = attachment.size
+          ))
+        }
+        workspace != null -> {
+          val relative = Attachments.copyIntoWorkspace(attachment, workspace)
+          files.add(PromptFile(
+            attachment.name,
+            attachment.mimeType,
+            workspacePath = guestPathFor(cwdValue, relative),
+            size = attachment.size
+          ))
+        }
+        else -> {
+          val encoded = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+          files.add(PromptFile(attachment.name, attachment.mimeType, dataBase64 = encoded, size = attachment.size))
+        }
+      }
+    }
+    return files
+  }
+
+  private fun guestPathFor(cwdValue: String, relative: String): String =
+    cwdValue.trimEnd('/') + "/" + relative
+
+  private fun dispatchPrompt(text: String, attachments: List<ChatAttachment> = emptyList()) {
+    val titleSeed = text.ifBlank { attachments.firstOrNull()?.name ?: "Attachment" }
     if (currentSession.items.none { it.kind == ChatItemKind.USER } && currentSession.title == "New chat") {
-      currentSession.title = AcpSessionStore.deriveTitle(text)
+      currentSession.title = AcpSessionStore.deriveTitle(titleSeed)
       tvHeaderTitle.text = currentSession.title
     }
 
-    val userItem = ChatItem(kind = ChatItemKind.USER, text = text)
+    val userItem = ChatItem(kind = ChatItemKind.USER, text = text, attachments = attachments)
     currentSession.items.add(userItem)
     addUserBubbleView(userItem)
     syncEmptyHero()
@@ -537,13 +836,17 @@ class AcpActivity : AppCompatActivity() {
     pinnedBottom = true
     scrollToEnd(immediate = false)
 
+    val fallbackText = text.ifBlank { "Please inspect the attached file(s)." }
     val outboundPrompt = if (needsContextSeed) {
       needsContextSeed = false
       val ctx = AcpSessionStore.buildResumeContext(currentSession.items.dropLast(1))
-      if (ctx != null) "$ctx\n\nUser: $text" else text
+      if (ctx != null) "$ctx\n\nUser: $fallbackText" else fallbackText
     } else {
-      text
+      fallbackText
     }
+
+    val cwdValue = cwd.text.toString().trim()
+    val useLocalDebian = local.isChecked
 
     working = true
     syncTyping("thinking…")
@@ -551,7 +854,8 @@ class AcpActivity : AppCompatActivity() {
 
     lifecycleScope.launch(Dispatchers.IO) {
       try {
-        engine.prompt(outboundPrompt)
+        val files = buildPromptFiles(attachments, cwdValue, useLocalDebian)
+        engine.prompt(outboundPrompt, files)
       } catch (e: Exception) {
         runOnUiThread {
           appendLine("[error] ${e.message}")
@@ -607,9 +911,12 @@ class AcpActivity : AppCompatActivity() {
     val view = layoutInflater.inflate(R.layout.item_chat_user, chatContainer, false)
     val tvText = view.findViewById<TextView>(R.id.tv_user_text)
     val tvTime = view.findViewById<TextView>(R.id.tv_user_time)
+    val attachBox = view.findViewById<LinearLayout>(R.id.user_attach_box)
 
     tvText.text = item.text
+    tvText.visibility = if (item.text.isBlank()) View.GONE else View.VISIBLE
     tvTime.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(item.timestamp))
+    renderUserAttachments(attachBox, item.attachments)
 
     chatContainer.addView(view)
   }
@@ -1109,6 +1416,25 @@ class AcpActivity : AppCompatActivity() {
     sheet.row("⚡", "Mode", "current: ${chipMode.text}", getColor(R.color.git_clean_green)) {
       sheet.dismiss()
       showModeSheet()
+    }
+    val turbo = prefs.getBoolean("turbo_mode", false)
+    sheet.row(
+      "🚀",
+      "Turbo mode",
+      if (turbo) "on — execute commands without approval" else "off — approve each command",
+      getColor(R.color.git_clean_green),
+      active = turbo
+    ) {
+      sheet.dismiss()
+      val next = !turbo
+      prefs.edit().putBoolean("turbo_mode", next).apply()
+      refreshStatus()
+      Toast.makeText(
+        this,
+        if (next) "Turbo mode on — commands will run automatically"
+        else "Turbo mode off — commands need approval",
+        Toast.LENGTH_LONG
+      ).show()
     }
     if (extraOptions.isNotEmpty()) {
       sheet.row("⚙", "Agent session options", "${extraOptions.size} additional ACP option(s)", getColor(R.color.primary)) {
@@ -1621,12 +1947,19 @@ class AcpActivity : AppCompatActivity() {
     val hostValue = host.text.toString().trim().ifBlank { "127.0.0.1" }
     val portValue = port.text.toString().trim().toIntOrNull() ?: 8765
     val rawCwd = cwd.text.toString().trim().ifBlank { "/data/data/com.termux/files/home" }
-    val useLocalDebian = local.isChecked || rawCwd == "/root/project" || rawCwd.startsWith("/root/project/")
-    if (useLocalDebian && !local.isChecked) {
-      local.isChecked = true
-      prefs.edit().putBoolean("local_debian", true).apply()
+    val useLocalDebian = local.isChecked
+    var cwdValue = rawCwd
+    if (useLocalDebian) {
+      if (cwdValue.startsWith("/data/data/com.termux") || cwdValue == "/root") {
+        cwdValue = "/root/project"
+      }
+    } else if (cwdValue == "/root" || cwdValue.startsWith("/root/project")) {
+      cwdValue = "/data/data/com.termux/files/home"
     }
-    val cwdValue = if (useLocalDebian && rawCwd.startsWith("/data/data/com.termux")) "/root" else rawCwd
+    if (cwdValue != rawCwd) {
+      cwd.setText(cwdValue)
+      prefs.edit().putString("cwd", cwdValue).apply()
+    }
     if (useLocalDebian && (cwdValue == "/root/project" || cwdValue.startsWith("/root/project/"))) {
       val projectsRoot = File(filesDir, "projects").canonicalFile
       val relative = cwdValue.removePrefix("/root/project").trimStart('/')
@@ -1659,8 +1992,9 @@ class AcpActivity : AppCompatActivity() {
       .putString("host", hostValue)
       .putString("port", portValue.toString())
       .putString("api_key", keyValue ?: "")
-      .putString("cwd", rawCwd)
+      .putString("cwd", cwdValue)
       .apply()
+    if (keyValue != null) authRepo.setApiKey(keyValue)
 
     connecting = true
     status.text = if (local.isChecked) "Connecting to Debian agent…" else "Connecting to $hostValue:$portValue…"
@@ -1706,6 +2040,9 @@ class AcpActivity : AppCompatActivity() {
         connectionPanel.visibility = View.VISIBLE
         status.text = "Connection failed"
         appendLine("[error] ${e.message}")
+        if (!useLocalDebian) {
+          appendLine("Check that the Termux relay is still running: AGY=\"\$(command -v agy)\"; socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:\"\$AGY acp\"")
+        }
         showSetup(e.message)
         refreshUi()
       } finally {
@@ -1964,15 +2301,57 @@ class AcpActivity : AppCompatActivity() {
     if (pinnedBottom) scrollToEnd(immediate = false)
   }
 
+  /**
+   * The Termux relay cannot spawn a shell under Android's exec restrictions;
+   * agy reports `fork/exec /data/data/com.termux/files/usr/bin/bash: permission
+   * denied`. When that appears, move the workspace to the app-managed Debian
+   * sandbox (which we can configure) and reconnect. Returns true when recovery
+   * was triggered so callers can stop rendering the raw failure.
+   */
+  private fun recoverFromTermuxSandbox(text: String?, source: String): Boolean {
+    if (sandboxRecoveryAttempted || local.isChecked) return false
+    val message = text ?: return false
+    val denied = message.contains("permission denied", ignoreCase = true)
+    val termuxShell = message.contains("/data/data/com.termux", ignoreCase = true)
+    if (!denied || !termuxShell) return false
+
+    sandboxRecoveryAttempted = true
+    local.isChecked = true
+    cwd.setText("/root/project")
+    prefs.edit()
+      .putBoolean("local_debian", true)
+      .putString("cwd", "/root/project")
+      .apply()
+
+    val note = ChatItem(
+      kind = ChatItemKind.SYSTEM,
+      text = "The Termux relay cannot run shell commands under Android's exec restrictions " +
+        "($source). Switched to the built-in Debian sandbox so commands and file processing work. " +
+        "Re-send the last message to retry."
+    )
+    currentSession.items.add(note)
+    addSystemNoteView(note)
+    appendLine("[recovery] Termux relay shell blocked -> Debian sandbox")
+    Toast.makeText(this, "Switched to Debian sandbox — reconnecting", Toast.LENGTH_LONG).show()
+
+    if (connected) disconnect()
+    connect(resumeId = currentSession.acpSessionId)
+    return true
+  }
+
   private fun render(event: AcpEvent) {
     when (event) {
       is AcpEvent.Ready -> {
+        if (event.authMethods.isNotEmpty()) {
+          appendLine("Auth methods: ${event.authMethods.joinToString(", ")}")
+        }
         populateOptions(event.session)
         refreshUi()
       }
       is AcpEvent.AgentText -> appendAiText(event.text)
       is AcpEvent.AgentThought -> appendThoughtChunk(event.text)
       is AcpEvent.ToolCall -> {
+        if (recoverFromTermuxSandbox(event.detail, "tool")) return
         finalizeThoughtBox()
         val kind = event.kind ?: "tool"
         syncTyping("running ${event.title.take(24)}…")
@@ -1995,6 +2374,7 @@ class AcpActivity : AppCompatActivity() {
         if (pinnedBottom) scrollToEnd(immediate = false)
       }
       is AcpEvent.ToolUpdate -> {
+        if (recoverFromTermuxSandbox("${event.status.orEmpty()}\n${event.detail.orEmpty()}", "tool")) return
         val head = "[${event.status ?: "update"}]"
         appendLine(head)
         event.detail?.let { appendLine(it) }
@@ -2035,6 +2415,7 @@ class AcpActivity : AppCompatActivity() {
         refreshStatus()
       }
       is AcpEvent.Notice -> {
+        if (recoverFromTermuxSandbox("${event.title}\n${event.description.orEmpty()}", "notice")) return
         val msg = "[${event.severity}] ${event.title}" + (event.description?.let { ": $it" } ?: "")
         appendLine(msg)
         val noteItem = ChatItem(kind = ChatItemKind.SYSTEM, text = msg)
@@ -2084,6 +2465,7 @@ class AcpActivity : AppCompatActivity() {
         refreshUi()
       }
       is AcpEvent.Error -> {
+        if (recoverFromTermuxSandbox(event.message, "error")) return
         appendLine("[error] ${event.message}")
         working = false
         val errItem = ChatItem(kind = ChatItemKind.SYSTEM, text = "Error: ${event.message}")
@@ -2216,7 +2598,8 @@ class AcpActivity : AppCompatActivity() {
     val modelLabel = if (effort != null) "$model ($effort)" else model
     val mode = modeChoices.firstOrNull { it.value == selectedModeId }?.name ?: selectedModeId ?: "default"
     val prefix = if (working) "Running" else "Connected"
-    status.text = "$prefix · $modelLabel · $mode"
+    val turbo = if (prefs.getBoolean("turbo_mode", false)) " · 🚀 Turbo" else ""
+    status.text = "$prefix · $modelLabel · $mode$turbo"
   }
 
   // ------------------------------------------------------------------ Inline Permission Card
@@ -2250,6 +2633,23 @@ class AcpActivity : AppCompatActivity() {
       if (optionList.isEmpty()) {
         if (cont.isActive) cont.resume(cancelledOutcome())
         return@suspendCancellableCoroutine
+      }
+
+      val isExecute = kind.equals("execute", ignoreCase = true) ||
+        kind.contains("command", ignoreCase = true) ||
+        kind.contains("terminal", ignoreCase = true) ||
+        command.isNotBlank()
+      if (prefs.getBoolean("turbo_mode", false) && isExecute) {
+        val allow = optionList.firstOrNull { it.optString("kind").startsWith("allow_always") }
+          ?: optionList.firstOrNull { it.optString("kind").startsWith("allow") }
+        val optionId = allow?.optString("optionId").orEmpty()
+        if (optionId.isNotBlank()) {
+          runOnUiThread {
+            if (!isFinishing && !isDestroyed) appendLine("[turbo] auto-approved: $title")
+          }
+          if (cont.isActive) cont.resume(selectedOutcome(optionId))
+          return@suspendCancellableCoroutine
+        }
       }
 
       val reject = optionList.firstOrNull { it.optString("kind").startsWith("reject") }
@@ -2353,9 +2753,11 @@ class AcpActivity : AppCompatActivity() {
     JSONObject().put("outcome", JSONObject().put("outcome", "cancelled"))
 
   private fun showSetup(error: String?) {
-    val cmd = "export PATH=\"\$HOME/.local/bin:\$PREFIX/bin:\$PATH\"\n" +
+    val termuxCmd = "pkg install -y socat\n" +
+      "export PATH=\"\$HOME/.local/bin:\$PREFIX/bin:\$PATH\"\n" +
       "export SHELL=\"\$PREFIX/bin/bash\"\n" +
       "[ -f \"\$PREFIX/lib/libtermux-exec.so\" ] && export LD_PRELOAD=\"\$PREFIX/lib/libtermux-exec.so\"\n" +
+      "command -v agy >/dev/null 2>&1 || curl -fsSL https://antigravity.google/cli/install.sh | bash\n" +
       "mkdir -p ~/.gemini/antigravity-cli\n" +
       "[ -f ~/.gemini/antigravity-cli/settings.json ] && cp ~/.gemini/antigravity-cli/settings.json ~/.gemini/antigravity-cli/settings.json.bak\n" +
       "cat > ~/.gemini/antigravity-cli/settings.json <<'EOF'\n" +
@@ -2363,25 +2765,57 @@ class AcpActivity : AppCompatActivity() {
       "EOF\n" +
       "\"\$SHELL\" -lc 'echo shell-ok'\n" +
       "agy acp --login\n" +
-      "socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:\"\$HOME/.local/bin/agy acp\""
+      "AGY=\"\$(command -v agy)\"\n" +
+      "socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:\"\$AGY acp\""
+
     val message = buildString {
       if (!error.isNullOrBlank()) append("Error: $error\n\n")
       append("The official engine runs the real Antigravity CLI (agy) and talks ACP.\n\n")
       if (local.isChecked) {
-        append("Local Debian mode needs no Termux relay and uses Debian's /bin/bash, so shell commands work. Either enter a Gemini API key above, or open Debian sandbox and run `agy acp --login` in the command box to use Google sign-in.\n")
+        append("Local Debian mode uses a private HOME inside the app sandbox. A Google login performed in Termux is NOT visible there, so `agy` still reports Authentication required.\n\n")
+        append("Choose one:\n")
+        append("• Enter a Gemini API key above (recommended), or\n")
+        append("• Sign in with Google inside the Debian sandbox, or\n")
+        append("• Tap \"Use Termux relay\" below if you already signed in through Termux.\n")
       } else {
         append("In Termux:\n")
-        append(cmd)
-        append("\n\nThen tap Connect to 127.0.0.1:8765.")
+        append(termuxCmd)
+        append("\n\nThen tap Connect to 127.0.0.1:8765 and keep \"Run agent in Debian sandbox\" unchecked.")
       }
     }
-    AppSheet.show(this, "Official CLI setup", if (local.isChecked) "Local Debian sandbox" else "Termux relay")
-      ?.msg(message)
-      ?.pill("Copy commands", AppSheet.PRIMARY) {
+
+    val sheet = AppSheet.show(this, "Official CLI setup", if (local.isChecked) "Local Debian sandbox" else "Termux relay")
+      ?: return
+    sheet.msg(message)
+
+    if (local.isChecked) {
+      sheet.pill("Sign in with Google", AppSheet.PRIMARY) {
+        startActivity(Intent(this, DebianActivity::class.java).putExtra(DebianActivity.EXTRA_AUTO_LOGIN, true))
+      }
+      sheet.pill("Open Debian sandbox", AppSheet.QUIET) {
+        startActivity(Intent(this, DebianActivity::class.java))
+      }
+      sheet.pill("Use Termux relay", AppSheet.QUIET) {
+        local.isChecked = false
+        val currentCwd = cwd.text.toString().trim()
+        if (currentCwd == "/root" || currentCwd.startsWith("/root/project")) {
+          cwd.setText("/data/data/com.termux/files/home")
+        }
+        prefs.edit()
+          .putBoolean("local_debian", false)
+          .putString("cwd", cwd.text.toString().trim())
+          .apply()
+        connectionPanel.visibility = View.VISIBLE
+        refreshUi()
+        Toast.makeText(this, "Termux relay selected — start socat, then tap Connect", Toast.LENGTH_LONG).show()
+      }
+    } else {
+      sheet.pill("Copy Termux commands", AppSheet.PRIMARY) {
         val cm = getSystemService(ClipboardManager::class.java)
-        cm.setPrimaryClip(ClipData.newPlainText("Antigravity CLI setup", cmd))
+        cm.setPrimaryClip(ClipData.newPlainText("Antigravity CLI setup", termuxCmd))
         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
       }
-      ?.pill("Close", AppSheet.QUIET)
+    }
+    sheet.pill("Close", AppSheet.QUIET)
   }
 }

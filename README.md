@@ -22,9 +22,12 @@ ACP screen. The app installs the official Linux arm64 `agy` release into the
 Debian rootfs (verified against the signed manifest SHA-512) and drives it over
 stdin/stdout through proot. Shell commands then use Debian's real `/bin/bash`,
 so Termux's `fork/exec ... permission denied` failure does not apply. No socat
-relay is needed. Enter a Gemini API key in the ACP screen, or run
-`agy acp --login` from the Debian **Run command** box for Google sign-in. If the
-engine is missing, tapping **Connect** installs it automatically (one time).
+relay is needed. Enter a Gemini API key in the ACP screen (a key saved on the
+main screen is reused), or tap **Sign in with Google** in the Debian sandbox for
+an in-app `agy acp --login` flow. Termux sign-in is separate: the Debian sandbox
+has its own HOME and cannot see Termux's `~/.gemini`, so use Termux relay mode if
+you signed in there. If the engine is missing, tapping **Connect** installs it
+automatically (one time).
 
 ### Termux relay mode
 
@@ -43,7 +46,8 @@ cat > ~/.gemini/antigravity-cli/settings.json <<'EOF'
 EOF
 "$SHELL" -lc 'echo shell-ok'   # must print shell-ok
 agy acp --login                 # Google sign-in (once)
-socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:"$HOME/.local/bin/agy acp"
+AGY="$(command -v agy)"
+socat TCP-LISTEN:8765,bind=127.0.0.1,reuseaddr,fork EXEC:"$AGY acp"
 ```
 
 The `settings.json` line is required on Android: the CLI terminal sandbox needs
@@ -54,6 +58,13 @@ with `permission denied` (typically for
 uses Termux's exec shim so the CLI can spawn Termux binaries under Android's
 app-data exec restrictions. If the settings file already has custom keys, merge
 these two keys instead of overwriting it.
+
+> **App default (1.5.1+):** the app now opens workspaces in the built-in Debian
+> sandbox (`cwd=/root/project`) and writes
+> `enableTerminalSandbox=false` plus `SHELL=/bin/bash` itself, so shell commands
+> and uploaded files work without any Termux setup. The Termux relay is still
+> selectable; if a relay command hits the Android exec restriction, the app
+> switches the workspace to the sandbox and reconnects automatically.
 
 If shell commands still fail, check in Termux:
 

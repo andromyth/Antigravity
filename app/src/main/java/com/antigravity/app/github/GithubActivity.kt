@@ -102,9 +102,22 @@ class GithubActivity : AppCompatActivity() {
     lifecycleScope.launch {
       try {
         val user = api.verify()
+        val o = owner.text.toString().trim()
+        val r = repo.text.toString().trim()
+        val pushLine = if (o.isNotEmpty() && r.isNotEmpty()) {
+          val info = runCatching { api.getRepo(o, r) }.getOrNull()
+          when (info?.optJSONObject("permissions")?.optBoolean("push")) {
+            true -> "Push access: yes for $o/$r\n"
+            false -> "Push access: NO for $o/$r — token needs Contents: Read and write\n"
+            null -> "Push access: could not verify $o/$r\n"
+          }
+        } else {
+          ""
+        }
         runOnUiThread {
           status.text = "Authenticated as ${user.login}"
           appendLog("Authenticated as ${user.login}${if (user.name != null) " (${user.name})" else ""}\n")
+          if (pushLine.isNotEmpty()) appendLog(pushLine)
         }
       } catch (e: Exception) {
         runOnUiThread { appendLog("[error] ${e.message}\n") }
@@ -195,12 +208,15 @@ class GithubActivity : AppCompatActivity() {
       .setMessage(
         "Fine-grained token:\n" +
           "• Repository access: select the target repos (or all accessible)\n" +
-          "• Permissions → Actions: Read and write\n" +
-          "• Permissions → Contents: Read\n\n" +
+          "• Permissions → Contents: Read and write (required for push)\n" +
+          "• Permissions → Actions: Read and write (workflow dispatch and runs)\n" +
+          "• Permissions → Workflows: Read and write (only if editing workflow files)\n\n" +
           "Classic token:\n" +
-          "• repo scope (or workflow for workflow-file edits)\n\n" +
+          "• repo scope (clone, commit, and push)\n" +
+          "• workflow scope (only if editing workflow files)\n\n" +
+          "The app passes the token to git through a temporary GitHub HTTP header, so push works without embedding the token in the remote URL. " +
           "You can dispatch a workflow on any repo where your account has write access. " +
-          "The workflow must have a workflow_dispatch trigger. The token is stored only in this app's private storage and is sent only to api.github.com."
+          "The workflow must have a workflow_dispatch trigger. The token is stored only in this app's private storage and is sent only to api.github.com and github.com."
       )
       .setPositiveButton("OK", null)
       .show()

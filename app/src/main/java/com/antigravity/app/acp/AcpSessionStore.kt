@@ -1,6 +1,7 @@
 package com.antigravity.app.acp
 
 import android.content.Context
+import com.antigravity.app.data.ChatAttachment
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -19,6 +20,7 @@ data class ChatItem(
   var status: String? = null,
   var toolKind: String? = null,
   var model: String? = null,
+  val attachments: List<ChatAttachment> = emptyList(),
   val timestamp: Long = System.currentTimeMillis(),
   var expanded: Boolean = false
 )
@@ -85,6 +87,20 @@ object AcpSessionStore {
 
   @Synchronized
   fun delete(context: Context, id: String) {
+    val session = load(context, id)
+    if (session != null) {
+      val root = runCatching { File(context.filesDir, "chat_attachments").canonicalFile }.getOrNull()
+      if (root != null) {
+        for (item in session.items) {
+          for (attachment in item.attachments) {
+            runCatching {
+              val file = File(attachment.localPath).canonicalFile
+              if (file.path.startsWith(root.path + File.separator)) file.delete()
+            }
+          }
+        }
+      }
+    }
     runCatching { fileFor(context, id).delete() }
   }
 
@@ -137,6 +153,11 @@ object AcpSessionStore {
         item.status?.let { put("status", it) }
         item.toolKind?.let { put("toolKind", it) }
         item.model?.let { put("model", it) }
+        if (item.attachments.isNotEmpty()) {
+          put("attachments", JSONArray().apply {
+            for (attachment in item.attachments) put(attachment.toJson())
+          })
+        }
         put("timestamp", item.timestamp)
         put("expanded", item.expanded)
       })
@@ -165,6 +186,12 @@ object AcpSessionStore {
     for (i in 0 until arr.length()) {
       val o = arr.optJSONObject(i) ?: continue
       val kind = runCatching { ChatItemKind.valueOf(o.optString("kind")) }.getOrNull() ?: continue
+      val attachments = mutableListOf<ChatAttachment>()
+      o.optJSONArray("attachments")?.let { attArr ->
+        for (j in 0 until attArr.length()) {
+          attArr.optJSONObject(j)?.let { ChatAttachment.fromJson(it) }?.let { attachments.add(it) }
+        }
+      }
       items.add(ChatItem(
         id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
         kind = kind,
@@ -174,6 +201,7 @@ object AcpSessionStore {
         status = o.optString("status").ifBlank { null },
         toolKind = o.optString("toolKind").ifBlank { null },
         model = o.optString("model").ifBlank { null },
+        attachments = attachments,
         timestamp = o.optLong("timestamp", System.currentTimeMillis()),
         expanded = o.optBoolean("expanded", false)
       ))
