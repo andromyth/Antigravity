@@ -1,10 +1,12 @@
 package com.antigravity.app
 
+import android.Manifest
 import android.app.AlertDialog
 import android.app.ProgressDialog
 import android.net.Uri
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
@@ -12,8 +14,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.antigravity.app.background.BackgroundRunner
 import com.antigravity.app.data.Project
 import com.antigravity.app.data.ProjectsStore
 import com.antigravity.app.sandbox.Debian
@@ -25,6 +29,18 @@ import kotlinx.coroutines.withContext
 class HomeActivity : AppCompatActivity() {
   private lateinit var deck: LinearLayout
   private lateinit var status: TextView
+
+  private val notificationPermission =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (!granted) {
+        Toast.makeText(
+          this,
+          "Notifications are blocked; background mode still runs but shows no status notice",
+          Toast.LENGTH_LONG
+        ).show()
+      }
+      if (::deck.isInitialized) buildDeck()
+    }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -82,8 +98,61 @@ class HomeActivity : AppCompatActivity() {
       startActivity(Intent(this, com.antigravity.app.sandbox.DebianActivity::class.java))
     })
 
+    addSection("Background")
+    val backgroundOn = BackgroundRunner.isEnabled(this)
+    deck.addView(card(
+      if (backgroundOn) "Background running · ON" else "Background running · OFF",
+      if (backgroundOn) {
+        "Agent stays alive with a foreground notification. ${BackgroundRunner.status(this)}"
+      } else {
+        "Keep the agent, sandbox and network running when the screen is off or the app is backgrounded"
+      },
+      getColor(R.color.primary)
+    ) {
+      toggleBackgroundRunning()
+    })
+
     val gh = getSharedPreferences("github_settings", MODE_PRIVATE).getString("pat", null)
     status.text = "Debian: ${Debian.status(this)}  ·  GitHub PAT: ${if (gh.isNullOrBlank()) "not set" else "saved"}  ·  ACP relay: 127.0.0.1:8765"
+  }
+
+  private fun toggleBackgroundRunning() {
+    if (BackgroundRunner.isEnabled(this)) {
+      AlertDialog.Builder(this)
+        .setTitle("Background running")
+        .setMessage("${BackgroundRunner.status(this)}\n\nKeep it on to survive screen-off and app switching, or turn it off to let Android stop the agent when the app is not visible.")
+        .setPositiveButton("Battery settings") { _, _ ->
+          BackgroundRunner.requestBatteryExemption(this)
+        }
+        .setNeutralButton("Turn off") { _, _ ->
+          BackgroundRunner.setEnabled(this, false)
+          Toast.makeText(this, "Background running disabled", Toast.LENGTH_SHORT).show()
+          buildDeck()
+        }
+        .setNegativeButton("Keep running", null)
+        .show()
+      return
+    }
+
+    BackgroundRunner.setEnabled(this, true)
+    buildDeck()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      !BackgroundRunner.hasNotificationPermission(this)
+    ) {
+      notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    if (!BackgroundRunner.isIgnoringBatteryOptimizations(this)) {
+      AlertDialog.Builder(this)
+        .setTitle("Keep running without interruption")
+        .setMessage("Android may still pause background work to save battery. Allow Antigravity to ignore battery optimizations?")
+        .setPositiveButton("Allow") { _, _ ->
+          BackgroundRunner.requestBatteryExemption(this)
+        }
+        .setNegativeButton("Not now", null)
+        .show()
+    } else {
+      Toast.makeText(this, "Background running enabled", Toast.LENGTH_SHORT).show()
+    }
   }
 
   private fun addSection(title: String) {

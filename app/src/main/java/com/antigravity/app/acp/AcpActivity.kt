@@ -31,6 +31,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import coil.load
 import com.antigravity.app.R
+import com.antigravity.app.background.BackgroundRunner
 import com.antigravity.app.data.Attachments
 import com.antigravity.app.data.AuthRepository
 import com.antigravity.app.data.ChatAttachment
@@ -853,6 +854,7 @@ class AcpActivity : AppCompatActivity() {
     working = true
     syncTyping("thinking…")
     refreshUi()
+    BackgroundRunner.ensureRunning(this)
 
     lifecycleScope.launch(Dispatchers.IO) {
       try {
@@ -894,6 +896,7 @@ class AcpActivity : AppCompatActivity() {
   override fun onResume() {
     super.onResume()
     refreshGitInfo()
+    BackgroundRunner.ensureRunning(this)
   }
 
   override fun onDestroy() {
@@ -2037,6 +2040,7 @@ class AcpActivity : AppCompatActivity() {
         connected = true
         connecting = false
         connectionPanel.visibility = View.GONE
+        BackgroundRunner.ensureRunning(this@AcpActivity)
         if (session.id == resumeId) {
           needsContextSeed = false
         }

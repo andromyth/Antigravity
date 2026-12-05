@@ -270,7 +270,26 @@ keytool -genkeypair -v -keystore release.jks -alias antigravity \
 1. Upload `app-release.aab` to the Play Console.
 2. Add the app-signing SHA-256 to the Google Sign-In configuration if you
    enable OAuth.
-3. The app currently requests only `INTERNET`; no other runtime permissions.
+3. The app requests `INTERNET` plus the background-run permissions below;
+   `POST_NOTIFICATIONS` and the battery-optimization exemption are prompted
+   only when the user turns on background running.
+
+## Background running
+
+Tap **Background running** on the home screen to keep the agent alive when the
+screen is off or another app is in front. The app then:
+
+- runs a foreground service with a low-importance **Antigravity** notification
+  (Stop action included) so Android does not freeze or kill the process;
+- holds a partial wake lock for the duration of the run;
+- asks for `POST_NOTIFICATIONS` (Android 13+) and offers the one-tap
+  **Allow background** battery-optimization exemption;
+- restarts the service after a reboot when the option is still enabled.
+
+The ACP screen also re-arms the service on connect, on resume, and whenever a
+prompt starts, so an enabled background run continues without interruption.
+Turning the option off (or tapping **Stop** in the notification) releases the
+wake lock and ends the service.
 
 ## Limitations
 
