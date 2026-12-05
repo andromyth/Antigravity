@@ -9,8 +9,28 @@ data class Project(val name: String, val path: String)
 object ProjectsStore {
   private const val PREFS = "projects_store"
   private const val KEY = "projects"
+  private const val TERMUX_HOME = "/data/data/com.termux/files/home"
 
   private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+  fun isTermuxPath(path: String): Boolean =
+    path == "/data/data/com.termux" || path.startsWith("/data/data/com.termux/")
+
+  /**
+   * Termux lives in a different Android UID, so its private home is neither
+   * readable nor executable by this app. Map any legacy Termux workspace onto
+   * the app-managed Debian workspace, preserving the subdirectory.
+   */
+  fun remapLegacyPath(path: String): String {
+    if (!isTermuxPath(path)) return path
+    if (path == "/data/data/com.termux" || path == TERMUX_HOME) return "/root/project"
+    if (path.startsWith("$TERMUX_HOME/")) {
+      val rel = path.removePrefix("$TERMUX_HOME/").trim('/')
+      return if (rel.isEmpty()) "/root/project" else "/root/project/$rel"
+    }
+    val base = path.trimEnd('/').substringAfterLast('/').ifBlank { "workspace" }
+    return "/root/project/$base"
+  }
 
   fun list(c: Context): List<Project> {
     seed(c)
@@ -26,13 +46,14 @@ object ProjectsStore {
     } catch (_: Exception) {
       emptyList()
     }
-    // Legacy installs seeded the (unusable) Termux home. Move the default
-    // project to the app-managed Debian workspace the agent can actually read.
+    // Legacy installs point at Termux workspaces the sandbox cannot reach.
+    // Move every one of them (not just the home) to /root/project/<subpath>.
     var changed = false
     val migrated = parsed.map { p ->
-      if (p.path == "/data/data/com.termux/files/home") {
+      val mapped = remapLegacyPath(p.path)
+      if (mapped != p.path) {
         changed = true
-        p.copy(path = "/root/project")
+        p.copy(path = mapped)
       } else {
         p
       }
@@ -48,7 +69,7 @@ object ProjectsStore {
 
   fun add(c: Context, name: String, path: String): Project {
     val clean = name.trim().ifBlank { "project" }
-    val dir = path.trim().ifBlank { "/root/project" }
+    val dir = remapLegacyPath(path.trim().ifBlank { "/root/project" })
     list(c).firstOrNull { it.path == dir }?.let { return it }
     val project = Project(clean, dir)
     save(c, list(c) + project)

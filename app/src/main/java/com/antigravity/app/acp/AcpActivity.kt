@@ -35,6 +35,7 @@ import com.antigravity.app.data.Attachments
 import com.antigravity.app.data.AuthRepository
 import com.antigravity.app.data.ChatAttachment
 import com.antigravity.app.data.GithubApi
+import com.antigravity.app.data.ProjectsStore
 import com.antigravity.app.data.defaultClient
 import com.antigravity.app.github.GitRepoHelper
 import com.antigravity.app.github.GitRepoInfo
@@ -235,7 +236,9 @@ class AcpActivity : AppCompatActivity() {
     port.setText(prefs.getString("port", "8765"))
     val acpKey = prefs.getString("api_key", "").orEmpty()
     apiKey.setText(acpKey.ifBlank { authRepo.getApiKey().orEmpty() })
-    val savedCwd = intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/root/project") ?: "/root/project"
+    val requestedCwd = intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/root/project") ?: "/root/project"
+    val legacyTermux = ProjectsStore.isTermuxPath(requestedCwd)
+    val savedCwd = ProjectsStore.remapLegacyPath(requestedCwd)
     cwd.setText(savedCwd)
 
     val usesDebianWorkspace = savedCwd == "/root/project" || savedCwd.startsWith("/root/project/")
@@ -244,19 +247,18 @@ class AcpActivity : AppCompatActivity() {
     // The built-in Debian sandbox is the only runtime the app can fully
     // configure (enableTerminalSandbox=false, /bin/bash). The Termux relay
     // fails every run_command under Android's exec restrictions, so a fresh
-    // install — and any legacy install still on the untouched Termux default —
-    // starts in the sandbox. An explicit relay choice is respected.
+    // install — and any legacy Termux workspace — starts in the sandbox.
     val modeMigrated = prefs.getBoolean("workspace_mode_local_default", false)
     var useLocal = intentLocal ?: (prefs.getBoolean("local_debian", true) || usesDebianWorkspace)
+    if (legacyTermux) useLocal = true
     if (intentLocal == null && !modeMigrated) {
-      if (!prefs.contains("local_debian") || savedCwd == "/data/data/com.termux/files/home") {
-        useLocal = true
-      }
+      if (!prefs.contains("local_debian")) useLocal = true
       prefs.edit().putBoolean("workspace_mode_local_default", true).apply()
     }
     local.isChecked = useLocal
 
-    if (local.isChecked && (cwd.text.toString().trim().isBlank() || cwd.text.toString().trim().startsWith("/data/data/com.termux"))) {
+    val cwdText = cwd.text.toString().trim()
+    if (local.isChecked && (cwdText.isBlank() || !(cwdText == "/root/project" || cwdText.startsWith("/root/project/")))) {
       cwd.setText("/root/project")
     }
     prefs.edit()
@@ -1946,17 +1948,27 @@ class AcpActivity : AppCompatActivity() {
   private fun doConnect(resumeId: String? = null) {
     val hostValue = host.text.toString().trim().ifBlank { "127.0.0.1" }
     val portValue = port.text.toString().trim().toIntOrNull() ?: 8765
-    val rawCwd = cwd.text.toString().trim().ifBlank { "/data/data/com.termux/files/home" }
-    val useLocalDebian = local.isChecked
+    val rawCwd = cwd.text.toString().trim().ifBlank {
+      if (local.isChecked) "/root/project" else "/data/data/com.termux/files/home"
+    }
+    var useLocalDebian = local.isChecked
     var cwdValue = rawCwd
+
+    // Termux paths are unreachable from the sandbox and always break the
+    // relay's shell; remap them and force the app-managed Debian runtime.
+    if (ProjectsStore.isTermuxPath(cwdValue)) {
+      useLocalDebian = true
+      cwdValue = ProjectsStore.remapLegacyPath(cwdValue)
+    }
     if (useLocalDebian) {
-      if (cwdValue.startsWith("/data/data/com.termux") || cwdValue == "/root") {
+      if (!(cwdValue == "/root/project" || cwdValue.startsWith("/root/project/"))) {
         cwdValue = "/root/project"
       }
     } else if (cwdValue == "/root" || cwdValue.startsWith("/root/project")) {
       cwdValue = "/data/data/com.termux/files/home"
     }
-    if (cwdValue != rawCwd) {
+    if (useLocalDebian != local.isChecked) local.isChecked = useLocalDebian
+    if (cwdValue != rawCwd || cwd.text.toString().trim() != cwdValue) {
       cwd.setText(cwdValue)
       prefs.edit().putString("cwd", cwdValue).apply()
     }
@@ -2315,19 +2327,22 @@ class AcpActivity : AppCompatActivity() {
     val termuxShell = message.contains("/data/data/com.termux", ignoreCase = true)
     if (!denied || !termuxShell) return false
 
+    val mapped = ProjectsStore.remapLegacyPath(cwd.text.toString().trim())
+    val target = if (mapped == "/root/project" || mapped.startsWith("/root/project/")) mapped else "/root/project"
     sandboxRecoveryAttempted = true
     local.isChecked = true
-    cwd.setText("/root/project")
+    cwd.setText(target)
     prefs.edit()
       .putBoolean("local_debian", true)
-      .putString("cwd", "/root/project")
+      .putString("cwd", target)
       .apply()
 
     val note = ChatItem(
       kind = ChatItemKind.SYSTEM,
       text = "The Termux relay cannot run shell commands under Android's exec restrictions " +
-        "($source). Switched to the built-in Debian sandbox so commands and file processing work. " +
-        "Re-send the last message to retry."
+        "($source). Switched to the built-in Debian sandbox at $target so commands and file processing work. " +
+        "If the repository is still missing there, use Home → Clone repository to fetch it into this workspace, " +
+        "then re-send the last message."
     )
     currentSession.items.add(note)
     addSystemNoteView(note)

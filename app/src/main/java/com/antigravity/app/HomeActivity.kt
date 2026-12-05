@@ -117,9 +117,11 @@ class HomeActivity : AppCompatActivity() {
   }
 
   private fun openProject(p: Project) {
-    val localWorkspace = p.path == "/root/project" || p.path.startsWith("/root/project/")
+    val path = ProjectsStore.remapLegacyPath(p.path)
+    val localWorkspace = path == "/root/project" || path.startsWith("/root/project/") ||
+      ProjectsStore.isTermuxPath(p.path)
     startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java)
-      .putExtra("cwd", p.path)
+      .putExtra("cwd", path)
       .putExtra("local_debian", localWorkspace))
   }
 
@@ -198,8 +200,9 @@ class HomeActivity : AppCompatActivity() {
     val projects = File(filesDir, "projects")
     val target = File(projects, folder)
     val guestTarget = "/root/project/$folder"
-    if (target.exists()) {
-      Toast.makeText(this, "A project named $folder already exists", Toast.LENGTH_LONG).show()
+    val targetUsable = !target.exists() || (target.isDirectory && target.listFiles()?.isEmpty() == true)
+    if (!targetUsable) {
+      Toast.makeText(this, "A project named $folder already exists and is not empty", Toast.LENGTH_LONG).show()
       return
     }
 
