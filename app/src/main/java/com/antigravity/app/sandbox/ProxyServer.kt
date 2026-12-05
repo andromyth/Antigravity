@@ -9,7 +9,9 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 object ProxyServer {
   @Volatile private var port = -1
@@ -17,8 +19,16 @@ object ProxyServer {
   private val conns = AtomicInteger()
   private val live = AtomicInteger()
   private val errTail = StringBuilder()
-  private const val MAX_CONNS = 64
-  private const val TUNNEL_IDLE_MS = 60_000
+  private const val MAX_CONNS = 128
+
+  /**
+   * Agent "thinking" phases can leave a CONNECT tunnel completely silent (no
+   * bytes in either direction) for minutes before the next streamed chunk.
+   * Reap a tunnel only after this long with no activity at all. A shared
+   * timestamp is used so a quiet upload direction never kills a live
+   * download (and vice versa).
+   */
+  private const val TUNNEL_IDLE_MS = 15 * 60_000L
 
   fun ensureStarted(@Suppress("UNUSED_PARAMETER") context: Context): Int {
     if (port > 0 && acceptor?.isClosed == false) return port
@@ -185,26 +195,60 @@ object ProxyServer {
       try { client.close() } catch (_: Exception) {}
       return
     }
-    try { client.soTimeout = TUNNEL_IDLE_MS } catch (_: Exception) {}
-    try { up.soTimeout = TUNNEL_IDLE_MS } catch (_: Exception) {}
-    val c2u = Thread({ copy(cin, up) }, "antigravity-proxy-c2u").apply {
+    try { client.keepAlive = true } catch (_: Exception) {}
+    try { up.keepAlive = true } catch (_: Exception) {}
+    // One timestamp shared by both directions: a tunnel is idle only when
+    // NEITHER direction has moved bytes. Per-direction socket timeouts used
+    // to kill a streaming response whenever the request side went quiet for
+    // 60 s, which made long model thinking look like a network failure.
+    val lastActivity = AtomicLong(System.currentTimeMillis())
+    val closed = AtomicBoolean(false)
+    fun closeAll() {
+      if (closed.compareAndSet(false, true)) {
+        try { client.close() } catch (_: Exception) {}
+        try { up.close() } catch (_: Exception) {}
+      }
+    }
+    val c2u = Thread({
+      try { copy(cin, up, lastActivity) } catch (_: Exception) {} finally { closeAll() }
+    }, "antigravity-proxy-c2u").apply {
+      isDaemon = true
+      start()
+    }
+    val idle = Thread({
+      try {
+        while (!closed.get()) {
+          Thread.sleep(1_000)
+          if (System.currentTimeMillis() - lastActivity.get() > TUNNEL_IDLE_MS) {
+            note("tunnel idle 15m, closing half-open slot")
+            closeAll()
+          }
+        }
+      } catch (_: InterruptedException) {
+      }
+    }, "antigravity-proxy-idle").apply {
       isDaemon = true
       start()
     }
     try {
-      copy(up.getInputStream(), client)
-    } catch (_: Exception) {}
-    try { client.close() } catch (_: Exception) {}
-    try { up.close() } catch (_: Exception) {}
-    c2u.interrupt()
+      copy(up.getInputStream(), client, lastActivity)
+    } catch (_: Exception) {
+    } finally {
+      closeAll()
+      c2u.interrupt()
+      idle.interrupt()
+    }
   }
 
-  private fun copy(input: InputStream, out: Socket) {
+  private fun copy(input: InputStream, out: Socket, lastActivity: AtomicLong) {
     val buf = ByteArray(16 * 1024)
     try {
       out.getOutputStream().use { o ->
         var n: Int
-        while (input.read(buf).also { n = it } > 0) o.write(buf, 0, n)
+        while (input.read(buf).also { n = it } > 0) {
+          lastActivity.set(System.currentTimeMillis())
+          o.write(buf, 0, n)
+        }
         o.flush()
       }
     } catch (_: Exception) {
