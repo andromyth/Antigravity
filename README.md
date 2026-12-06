@@ -1,6 +1,21 @@
 # Antigravity Mobile
 
-Unofficial Android client for Google Antigravity with two engines:
+**Unofficial Android client for Google Antigravity** — drive the Antigravity agent
+from your phone with two engines: the official `agy` ACP CLI (Termux relay or the
+built-in Debian/proot sandbox) and the managed cloud agent on the Gemini
+Interactions API.
+
+[![Android build](https://github.com/andromyth/Antigravity/actions/workflows/android-build.yml/badge.svg)](https://github.com/andromyth/Antigravity/actions/workflows/android-build.yml)
+[![Latest release](https://img.shields.io/github/v/release/andromyth/Antigravity)](https://github.com/andromyth/Antigravity/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+> **Unofficial project.** Not affiliated with, sponsored by, or endorsed by
+> Google. "Google", "Gemini", and "Antigravity" are trademarks of Google LLC.
+> See [Disclaimer](#disclaimer).
+
+## Overview
+
+Two engines, one app:
 
 - **Official CLI engine (ACP):** connects to the real `agy acp` server, the same
   Agent Client Protocol endpoint the official IDE extensions use. This runs the
@@ -9,6 +24,58 @@ Unofficial Android client for Google Antigravity with two engines:
   sign-in or `GEMINI_API_KEY`).
 - **Cloud engine:** the managed Antigravity agent on the Gemini Interactions API
   (`antigravity-preview-09-2026`), running tasks in a remote Linux sandbox.
+
+The app also carries a Debian 12 userland, on-device Git workspace tooling, and
+GitHub Actions dispatch, so an agent can clone, edit, build, and ship from the
+phone.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Requirements](#requirements)
+- [Official CLI engine (ACP)](#official-cli-engine-acp)
+- [Cloud engine](#cloud-engine)
+- [GitHub Actions (PAT)](#github-actions-pat)
+- [Debian sandbox (proot)](#debian-sandbox-proot)
+- [Local projects and agent workspace](#local-projects-and-agent-workspace)
+- [Features](#features)
+- [Build](#build)
+- [Play Store](#play-store)
+- [Background running](#background-running)
+- [Limitations](#limitations)
+- [Disclaimer](#disclaimer)
+- [License](#license)
+- [Third-party notices](#third-party-notices)
+
+## Quick start
+
+1. Download `app-release.apk` from the
+   [latest release](https://github.com/andromyth/Antigravity/releases/latest).
+2. Sideload it on your device (allow installs from your browser or file manager
+   when Android asks).
+3. Open the app and pick an engine:
+
+   - **Official CLI engine (ACP):** enter a Gemini API key and tap **Connect**.
+     On first connect the app installs the official `agy` CLI into its Debian
+     sandbox, or you can point it at a [Termux relay](#termux-relay-mode).
+   - **Cloud engine:** start a task in a remote sandbox. This needs a Gemini API
+     key; Google Sign-In only supplies an account identity (see the
+     [auth note](#features)).
+
+4. Optional: tap **Background running** on the home screen to keep the agent
+   alive while the screen is off.
+
+There is no Play Store listing required — every release is also built by the
+[Android build workflow](.github/workflows/android-build.yml).
+
+## Requirements
+
+- Android 8.0 (API 26) or newer on an arm64 device; the sandbox ships arm64
+  binaries only.
+- A Gemini API key, or Google sign-in through `agy` for the ACP engine.
+- Optional: Termux with `socat` for [Termux relay mode](#termux-relay-mode).
+- To build from source: JDK 17, Android SDK platform 35 + build-tools 35.0.0,
+  Gradle 9.6+ (see [Build](#build)).
 
 ## Official CLI engine (ACP)
 
@@ -293,9 +360,60 @@ wake lock and ends the service.
 
 ## Limitations
 
-- The official CLI engine needs Termux + `agy` running a localhost relay; the
-  binary is not bundled in the APK.
+- The official CLI engine needs either the in-app Debian sandbox or Termux +
+  `agy` behind a localhost relay; the `agy` binary is not bundled in the APK.
+- The `agy` release and the proot sandbox are arm64-only; 32-bit and x86
+  devices are unsupported.
 - Cloud engine Google Sign-In does not yet yield a Gemini API bearer token; API
   key fallback.
 - Cloud conversations are in-memory (no Room/persistence yet).
 - No local device file access, terminal emulation, or desktop control.
+
+## Disclaimer
+
+This is an unofficial, community-built client. It is **not affiliated with,
+sponsored by, or endorsed by Google LLC**. "Google", "Gemini", "Android", and
+"Antigravity" are trademarks of Google LLC, used here only to describe
+interoperability.
+
+Your use of the Antigravity CLI, the Gemini Interactions API, and any Google
+account or API key is governed by Google's own terms and policies (including
+the Gemini API terms and the Antigravity terms). You are responsible for your
+usage, quotas, and any costs incurred.
+
+The app downloads the official `agy` release from Google's URLs at install
+time; that binary is not redistributed in this repository or the APK and
+remains under Google's license. The Debian rootfs and `apt` packages are
+fetched from Debian's official registry at runtime.
+
+The software is provided "as is", without warranty of any kind, as set out in
+the [MIT license](LICENSE).
+
+## License
+
+[MIT](LICENSE) © 2026 andromyth.
+
+The MIT license covers this project's own source code and documentation.
+Bundled third-party binaries keep their upstream licenses — see below.
+
+## Third-party notices
+
+- **proot and its loader** (`libproot.so`, `libloader.so`) — GPL-2.0, from
+  [termux/proot](https://github.com/termux/proot).
+- **talloc** (`libtalloc.so`) — LGPL-3.0, from
+  [talloc.samba.org](https://talloc.samba.org/talloc/doc/html/index.html)
+  (packaged for Termux as
+  [libtalloc](https://github.com/termux/termux-packages/tree/master/packages/libtalloc)).
+- **libandroid-shmem** (`libandroid-shmem.so`) — BSD-3-Clause, from
+  [termux/libandroid-shmem](https://github.com/termux/libandroid-shmem).
+- **AndroidX, Material Components, OkHttp, Kotlin coroutines, Coil, Apache
+  Commons Compress, Google Play services auth** — Apache-2.0, from their
+  respective upstream projects.
+- **Debian 12 (bookworm) rootfs and `apt` packages** — downloaded at runtime
+  under their own licenses; not part of this repository.
+
+Because `proot` (GPL-2.0) and `talloc` (LGPL-3.0) are copyleft, redistributing
+APKs that bundle them means complying with those licenses, including making the
+corresponding source available. If you would rather avoid that, fetch the proot
+toolkit at install time instead of committing the binaries under
+`app/src/main/jniLibs`.
