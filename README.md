@@ -29,9 +29,18 @@ The app also carries a Debian 12 userland, on-device Git workspace tooling, and
 GitHub Actions dispatch, so an agent can clone, edit, build, and ship from the
 phone.
 
+It is not a web wrapper. The ACP engine speaks the same protocol as the official
+IDE extensions, so the agent keeps its own tools, permissions, models, and
+plans; the cloud engine talks to the managed Gemini agent directly. Around that
+sits a real Linux userland — `apt`, `git`, `bash`, and a network bridge — all
+running on the device, which is what lets an agent go from "clone this repo" to
+"push a fix" without a laptop. Pick the engine that matches what you need: ACP
+for the full local harness, cloud for a disposable remote sandbox.
+
 ## Contents
 
 - [Quick start](#quick-start)
+- [How to use](#how-to-use)
 - [Requirements](#requirements)
 - [Official CLI engine (ACP)](#official-cli-engine-acp)
 - [Cloud engine](#cloud-engine)
@@ -67,6 +76,84 @@ phone.
 
 There is no Play Store listing required — every release is also built by the
 [Android build workflow](.github/workflows/android-build.yml).
+
+## How to use
+
+The home screen is a deck of cards. Each card is one entry point, and each
+project you save becomes its own card with its workspace path.
+
+### 1. Create or clone a workspace
+
+- **＋ Clone repository** — paste an HTTPS Git URL. If you saved a GitHub PAT
+  under **GitHub Actions (PAT)** it is used for private clones. Repositories go
+  to the app's private `files/projects` directory and appear to the agent as
+  `/root/project/<repository>`.
+- **+ New project** — create a private on-device workspace by name.
+
+### 2. Connect the agent
+
+Tap **Agent chat (ACP)**. On the ACP screen:
+
+1. Leave **Run agent in Debian sandbox** ticked (the default). Enter a Gemini
+   API key in the key field if you have one, or use **Sign in with Google**
+   inside the sandbox for `agy acp --login`.
+2. Check the workspace path (`/root/project` by default).
+3. Tap **Connect**. The first connect downloads and installs the official `agy`
+   CLI into the sandbox, so it takes a minute longer than later connects.
+
+To use a Termux relay instead, untick the sandbox option, set **Host**
+`127.0.0.1` and **Port** `8765` after starting the relay, then tap **Connect**.
+The status chip changes from **Not connected** to the live session.
+
+### 3. Chat with the agent
+
+Type into **"Ask Antigravity…"** and send. Your prompts appear on the right in
+a yellow bubble, agent answers stream on the left in blue with Markdown and
+1-tap copy, and thoughts/tool calls collect in the **Thinking** and **Activity**
+streams. The model, thinking-effort, and mode chips (**accept-edits**, …) sit
+above the transcript.
+
+The **⌘** button opens the **Command palette** — new chat, sessions, slash
+commands (`/plan`, `/compact`, `/btw`…), model, thinking effort, mode, Turbo
+mode, and workspace controls — and **📎** attaches files to the prompt.
+
+When the agent asks for permission, every option from `agy` (**Allow once**,
+**Always allow**, **Reject**) is its own button; **Stop** cancels a pending
+prompt. If you reject a command, start a **New chat** before retrying — `agy`
+will not re-run a denied command in the same conversation.
+
+### 4. Work with Git and GitHub
+
+The workspace bar under the toolbar shows 📁 the workspace, the current ⎇
+branch, and whether the tree is clean or modified. **Git & GitHub ▾** opens
+status, a diff viewer with AI review, recent commits, branches, GitHub Actions
+runs, and an interactive Git terminal.
+
+The chips above the composer run the common steps in one tap: `git status`,
+`git diff`, `git log`, **Review Diff**, **Commit & Push**, **Create PR**,
+`git pull`, **GitHub Actions**, and **Repo Tour**.
+
+### 5. Dispatch a workflow
+
+Home → **GitHub Actions (PAT)**: save a token (**Save token**, then **Verify**),
+fill **Owner**, **Repository name**, **Workflow file or id** (for example
+`android-release.yml`), and **Ref**, then **Trigger workflow**. **List
+workflows** and **View runs** show what the token can reach; **Token scopes**
+explains the permissions a PAT needs.
+
+### 6. Maintain the Debian sandbox
+
+Home → **Debian sandbox (proot)** → **Install Debian 12 (bookworm)** (about
+48 MB down, 150 MB extracted), then **Probe proot** and **Run test** to confirm
+the toolkit. The **Run command** box executes arbitrary Debian commands
+(`apt update`, `git --version`, …) and **Show report** keeps the diagnostics.
+
+### 7. Keep it running in the background
+
+Home → **Background running** keeps the agent alive with the screen off: a
+low-importance notification with a **Stop** action, a partial wake lock, and an
+optional battery-optimization exemption. Turning it off, or tapping **Stop** in
+the notification, ends the service.
 
 ## Requirements
 
