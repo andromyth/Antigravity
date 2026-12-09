@@ -76,6 +76,7 @@ class AcpActivity : AppCompatActivity() {
   private lateinit var host: EditText
   private lateinit var port: EditText
   private lateinit var apiKey: EditText
+  private lateinit var openRouterKey: EditText
   private lateinit var cwd: EditText
   private lateinit var local: CheckBox
   private lateinit var btnConnect: Button
@@ -195,6 +196,7 @@ class AcpActivity : AppCompatActivity() {
     host = findViewById(R.id.host)
     port = findViewById(R.id.port)
     apiKey = findViewById(R.id.apikey)
+    openRouterKey = findViewById(R.id.openrouter_key)
     cwd = findViewById(R.id.cwd)
     local = findViewById(R.id.local_debian)
     btnConnect = findViewById(R.id.btn_connect)
@@ -237,6 +239,7 @@ class AcpActivity : AppCompatActivity() {
     port.setText(prefs.getString("port", "8765"))
     val acpKey = prefs.getString("api_key", "").orEmpty()
     apiKey.setText(acpKey.ifBlank { authRepo.getApiKey().orEmpty() })
+    openRouterKey.setText(authRepo.getOpenRouterApiKey().orEmpty())
     val requestedCwd = intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/root/project") ?: "/root/project"
     val legacyTermux = ProjectsStore.isTermuxPath(requestedCwd)
     val savedCwd = ProjectsStore.remapLegacyPath(requestedCwd)
@@ -2002,6 +2005,7 @@ class AcpActivity : AppCompatActivity() {
       }
     }
     val keyValue = apiKey.text.toString().trim().ifBlank { null }
+    val openRouterValue = openRouterKey.text.toString().trim()
 
     prefs.edit()
       .putString("host", hostValue)
@@ -2010,6 +2014,7 @@ class AcpActivity : AppCompatActivity() {
       .putString("cwd", cwdValue)
       .apply()
     if (keyValue != null) authRepo.setApiKey(keyValue)
+    authRepo.setOpenRouterApiKey(openRouterValue)
 
     connecting = true
     status.text = if (local.isChecked) "Connecting to Debian agent…" else "Connecting to $hostValue:$portValue…"
@@ -2024,6 +2029,7 @@ class AcpActivity : AppCompatActivity() {
             host = hostValue,
             port = portValue,
             apiKey = keyValue,
+            openRouterApiKey = openRouterValue.ifBlank { null },
             cwd = cwdValue,
             model = selectedModelId,
             mode = selectedModeId?.takeUnless { it == "auto" } ?: "accept-edits",
@@ -2229,10 +2235,18 @@ class AcpActivity : AppCompatActivity() {
       ?: modelChoices.firstOrNull { it.value.contains("hydrogen", ignoreCase = true) }
       ?: modelChoices.firstOrNull { it.value.contains("gemini", ignoreCase = true) || it.name.contains("gemini", ignoreCase = true) }
 
+  private fun openRouterFallbackChoices(): List<AcpChoice> = listOf(
+    AcpChoice("openrouter/google/gemini-2.5-pro", "OpenRouter · Gemini 2.5 Pro"),
+    AcpChoice("openrouter/google/gemini-2.5-flash", "OpenRouter · Gemini 2.5 Flash"),
+    AcpChoice("openrouter/google/gemini-2.0-flash", "OpenRouter · Gemini 2.0 Flash")
+  )
+
   private fun addQuotaHelpCard(failedModel: String?) {
     val geminiChoice = findPreferredGeminiModel()
     val usedModel = failedModel.orEmpty()
     val isGeminiModel = usedModel.contains("gemini", ignoreCase = true)
+    val openRouterKey = authRepo.getOpenRouterApiKey()
+    val openRouterFallback = openRouterFallbackChoices().firstOrNull { it.value.contains("gemini", ignoreCase = true) }
 
     val card = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -2256,6 +2270,9 @@ class AcpActivity : AppCompatActivity() {
       } else {
         append("Antigravity separates Gemini and Claude/GPT quota pools. ")
         append("If your quota hasn't finished yet, try updating the `agy` engine, reconnecting to refresh session state, or refreshing sign-in (`agy acp --login`) / setting a Gemini API key in Connection settings.")
+      }
+      if (openRouterKey != null && openRouterFallback != null) {
+        append(" An OpenRouter API key is saved — when the Google quota is exhausted, OpenRouter can finish the task on its own quota pool. Tap the fallback action below to continue.")
       }
     }
 
@@ -2296,6 +2313,11 @@ class AcpActivity : AppCompatActivity() {
     ) {
       actionPill("Switch to ${geminiChoice.name}", primary = true) {
         switchModelConfirmed(geminiChoice)
+      }
+    }
+    if (openRouterKey != null && openRouterFallback != null) {
+      actionPill("Use OpenRouter fallback (${openRouterFallback.name})", primary = true) {
+        switchModelConfirmed(openRouterFallback)
       }
     }
     if (local.isChecked) {

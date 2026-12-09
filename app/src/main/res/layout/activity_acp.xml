@@ -244,6 +244,15 @@
       android:inputType="textPassword"
       android:textSize="13sp" />
 
+    <EditText
+      android:id="@+id/openrouter_key"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:hint="OpenRouter API key (optional — fallback when Google quota is exhausted)"
+      android:inputType="textPassword"
+      android:textSize="13sp" />
+
       <EditText
         android:id="@+id/cwd"
         android:layout_width="match_parent"

@@ -7,7 +7,8 @@ import java.io.OutputStream
 
 class ProcessTransport(
   private val context: Context,
-  private val apiKey: String? = null
+  private val apiKey: String? = null,
+  private val openRouterApiKey: String? = null
 ) : AcpTransport {
   private var process: Process? = null
 
@@ -17,6 +18,9 @@ class ProcessTransport(
     val pb = Debian.guestProcess(context, "exec /usr/local/bin/agy acp")
     if (!apiKey.isNullOrBlank()) {
       pb.environment()["GEMINI_API_KEY"] = apiKey
+    }
+    if (!openRouterApiKey.isNullOrBlank()) {
+      pb.environment()["OPENROUTER_API_KEY"] = openRouterApiKey
     }
     pb.redirectErrorStream(false)
     val p = pb.start()

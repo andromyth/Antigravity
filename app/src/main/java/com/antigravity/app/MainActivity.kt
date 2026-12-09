@@ -425,6 +425,10 @@ class MainActivity : AppCompatActivity() {
       sheet.dismiss()
       promptForApiKey()
     }
+    sheet.row("🔑", "OpenRouter API key", "fallback when Google quota is exhausted", getColor(R.color.primary)) {
+      sheet.dismiss()
+      promptForOpenRouterApiKey()
+    }
     sheet.pill("Close", AppSheet.QUIET)
   }
 
@@ -783,9 +787,12 @@ class MainActivity : AppCompatActivity() {
   private fun refreshUi() {
     val email = auth.googleEmail()
     val hasKey = auth.getApiKey() != null
+    val hasOpenRouter = auth.getOpenRouterApiKey() != null
     status.text = when {
       email != null && hasKey -> "Signed in as $email · Env: ${environmentId ?: "none"}"
+      hasKey && hasOpenRouter -> "API key + OpenRouter ready · Env: ${environmentId ?: "none"}"
       hasKey -> "API key ready · Env: ${environmentId ?: "none"}"
+      hasOpenRouter -> "OpenRouter ready · Env: ${environmentId ?: "none"}"
       email != null -> "Signed in as $email — add Gemini API key"
       else -> "Not authenticated"
     }
@@ -830,6 +837,24 @@ class MainActivity : AppCompatActivity() {
       refreshUi()
       sheet.dismiss()
       Toast.makeText(this, "API key saved", Toast.LENGTH_SHORT).show()
+    }
+    sheet.pill("Cancel", AppSheet.QUIET)
+  }
+
+  private fun promptForOpenRouterApiKey(message: String? = null) {
+    val sheet = AppSheet.show(this, "Enter OpenRouter API key", message) ?: return
+    val edit = sheet.input("OpenRouter API key")
+    edit.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+    sheet.pill("Save", AppSheet.PRIMARY, autoDismiss = false) {
+      val key = edit.text.toString().trim()
+      if (key.isEmpty()) {
+        Toast.makeText(this, "Key not saved", Toast.LENGTH_SHORT).show()
+        return@pill
+      }
+      auth.setOpenRouterApiKey(key)
+      refreshUi()
+      sheet.dismiss()
+      Toast.makeText(this, "OpenRouter API key saved", Toast.LENGTH_SHORT).show()
     }
     sheet.pill("Cancel", AppSheet.QUIET)
   }

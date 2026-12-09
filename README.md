@@ -328,6 +328,9 @@ so they do not depend on the Termux localhost relay.
   (`/v1beta/files/environment-{id}:download?alt=media`) and extract it safely
   (path-traversal guarded).
 - Auth: Google Sign-In (account identity) or a Gemini API key.
+- OpenRouter fallback: add an OpenRouter API key; when the Google Gemini quota is
+  exhausted, the app offers to switch the agent to an OpenRouter-hosted Gemini
+  model so the task can continue on a separate quota pool.
 - GitHub Actions: PAT auth, list workflows/runs, dispatch workflows on repos the
   account can write to.
 - Debian sandbox: proot-installed Debian 12 with apt/git and a local network

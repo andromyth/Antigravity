@@ -57,6 +57,7 @@ data class AcpConfig(
   val host: String,
   val port: Int,
   val apiKey: String?,
+  val openRouterApiKey: String? = null,
   val cwd: String,
   val model: String?,
   val mode: String?,
@@ -116,7 +117,7 @@ class AcpEngine {
     this@AcpEngine.onPermission = onPermission
 
     val transport: AcpTransport = if (config.localDebian) {
-      ProcessTransport(context, config.apiKey)
+      ProcessTransport(context, config.apiKey, config.openRouterApiKey)
     } else {
       SocketTransport(config.host, config.port)
     }
