@@ -1484,7 +1484,7 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun showModelSheet() {
-    val sheet = AppSheet.show(this, "Model", if (connected) "Select active model" else "Connect to load available models") ?: return
+    val sheet = AppSheet.show(this, "Model", if (connected) "Engine models + OpenRouter (incl. free)" else "Connect for engine models; OpenRouter models are available offline") ?: return
     val choices = buildModelChoices()
     if (choices.isEmpty()) {
       sheet.msg("No model options reported yet. Connect to the ACP engine first.")
@@ -2245,9 +2245,33 @@ class AcpActivity : AppCompatActivity() {
       ?: modelChoices.firstOrNull { it.value.contains("gemini", ignoreCase = true) || it.name.contains("gemini", ignoreCase = true) }
 
   private fun openRouterFallbackChoices(): List<AcpChoice> = listOf(
-    AcpChoice("openrouter/google/gemini-2.5-pro", "OpenRouter · Gemini 2.5 Pro"),
-    AcpChoice("openrouter/google/gemini-2.5-flash", "OpenRouter · Gemini 2.5 Flash"),
-    AcpChoice("openrouter/google/gemini-2.0-flash", "OpenRouter · Gemini 2.0 Flash")
+    AcpChoice("meta/muse-ember-1.1:free", "OpenRouter · Meta: Muse Ember 1.1 (free)"),
+    AcpChoice("~recursive/flint-latest:free", "OpenRouter · Recursive: Flint Latest (free)"),
+    AcpChoice("recursive/flint-v1.1:free", "OpenRouter · Recursive: Flint 1.1 (free)"),
+    AcpChoice("scaledown/toolcall:free", "OpenRouter · ScaleDown: Toolcall (free)"),
+    AcpChoice("liquid/lfm-3-1.7b:free", "OpenRouter · LiquidAI: LFM3-1.7B (free)"),
+    AcpChoice("particle-ai/particle-1:free", "OpenRouter · Particle AI: Particle-1 (free)"),
+    AcpChoice("nvidia/nemotron-3.5-super-vl:free", "OpenRouter · NVIDIA: Nemotron 3.5 Super VL (free)"),
+    AcpChoice("nvidia/nemotron-3.5-lightning:free", "OpenRouter · NVIDIA: Nemotron 3.5 Lightning (free)"),
+    AcpChoice("nvidia/nemotron-3-ultra-550b-a55b:free", "OpenRouter · NVIDIA: Nemotron 3 Ultra (free)"),
+    AcpChoice("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "OpenRouter · NVIDIA: Nemotron 3 Nano Omni (free)"),
+    AcpChoice("google/gemma-4-26b-a4b-it:free", "OpenRouter · Google: Gemma 4 26B A4B  (free)"),
+    AcpChoice("google/gemma-4-31b-it:free", "OpenRouter · Google: Gemma 4 31B (free)"),
+    AcpChoice("google/gemini-4-hydrogen", "OpenRouter · Google: Gemini 4 Hydrogen"),
+    AcpChoice("google/gemini-4-neon", "OpenRouter · Google: Gemini 4 Neon"),
+    AcpChoice("google/gemini-4-carbon", "OpenRouter · Google: Gemini 4 Carbon"),
+    AcpChoice("google/gemini-nano-banana-3", "OpenRouter · Google: Nano Banana 3"),
+    AcpChoice("google/gemini-omni-1.2-flash", "OpenRouter · Google: Gemini Omni 1.2 Flash"),
+    AcpChoice("deepseek/deepseek-v4.1-flash", "OpenRouter · DeepSeek: DeepSeek V4.1 Flash"),
+    AcpChoice("deepseek/deepseek-v4-pro-0813", "OpenRouter · DeepSeek: DeepSeek V4 Pro 0813"),
+    AcpChoice("~deepseek/deepseek-flash-latest", "OpenRouter · DeepSeek: DeepSeek Flash Latest"),
+    AcpChoice("meta-llama/llama-4-maverick", "OpenRouter · Meta: Llama 4 Maverick"),
+    AcpChoice("meta-llama/llama-4-scout", "OpenRouter · Meta: Llama 4 Scout"),
+    AcpChoice("meta-llama/llama-3.3-70b-instruct", "OpenRouter · Meta: Llama 3.3 70B Instruct"),
+    AcpChoice("qwen/qwen4-35b-a3b", "OpenRouter · Qwen: Qwen4 35B A3B"),
+    AcpChoice("qwen/qwen4-max", "OpenRouter · Qwen: Qwen4 Max"),
+    AcpChoice("qwen/qwen3.8-flash", "OpenRouter · Qwen: Qwen3.8 Flash"),
+    AcpChoice("mistralai/mistral-small-2603", "OpenRouter · Mistral: Mistral Small 4"),
   )
 
   private fun addQuotaHelpCard(failedModel: String?) {
