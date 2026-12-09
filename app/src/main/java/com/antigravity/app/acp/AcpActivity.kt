@@ -151,6 +151,7 @@ class AcpActivity : AppCompatActivity() {
   private var autoFallbackAttempted = false
   private var openRouterMode = false
   private var openRouterModel: String? = null
+  private lateinit var engineToggle: Button
   private val openRouterApi = OpenRouterApi(defaultClient())
   private var modeChoices: List<AcpChoice> = emptyList()
   private var effortChoices: List<AcpChoice> = emptyList()
@@ -203,6 +204,8 @@ class AcpActivity : AppCompatActivity() {
     port = findViewById(R.id.port)
     apiKey = findViewById(R.id.apikey)
     openRouterKey = findViewById(R.id.openrouter_key)
+    engineToggle = findViewById(R.id.engine_toggle)
+    engineToggle.setOnClickListener { toggleEngine() }
     cwd = findViewById(R.id.cwd)
     local = findViewById(R.id.local_debian)
     btnConnect = findViewById(R.id.btn_connect)
@@ -246,6 +249,7 @@ class AcpActivity : AppCompatActivity() {
     val acpKey = prefs.getString("api_key", "").orEmpty()
     apiKey.setText(acpKey.ifBlank { authRepo.getApiKey().orEmpty() })
     openRouterKey.setText(authRepo.getOpenRouterApiKey().orEmpty())
+    updateEngineToggle()
     val requestedCwd = intent.getStringExtra("cwd") ?: prefs.getString("cwd", "/root/project") ?: "/root/project"
     val legacyTermux = ProjectsStore.isTermuxPath(requestedCwd)
     val savedCwd = ProjectsStore.remapLegacyPath(requestedCwd)
@@ -860,7 +864,7 @@ class AcpActivity : AppCompatActivity() {
       fallbackText
     }
 
-    if (openRouterMode) {
+    if (openRouterMode && engineValue() != "opencode") {
       dispatchOpenRouterPrompt(fallbackText)
       return
     }
@@ -1549,9 +1553,17 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun showModelSheet() {
-    val sheet = AppSheet.show(this, "Model", if (connected) "Engine models + OpenRouter (incl. free)" else "Connect for engine models; OpenRouter models are available offline") ?: return
+    val isOpenCode = engineValue() == "opencode"
+    val subtitle = if (isOpenCode) {
+      "OpenCode provider models (agentic) — set the OpenRouter key in Connection settings"
+    } else if (connected) {
+      "Engine models + OpenRouter (incl. free)"
+    } else {
+      "Connect for engine models; OpenRouter models are available offline"
+    }
+    val sheet = AppSheet.show(this, "Model", subtitle) ?: return
     val choices = buildModelChoices()
-    val openRouterIds = openRouterFallbackChoices().map { it.value }.toSet()
+    val openRouterIds = if (isOpenCode) emptySet() else openRouterFallbackChoices().map { it.value }.toSet()
     if (choices.isEmpty()) {
       sheet.msg("No model options reported yet. Connect to the ACP engine first.")
     } else {
@@ -1572,6 +1584,7 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun buildModelChoices(): List<AcpChoice> {
+    if (engineValue() == "opencode") return modelChoices
     val base = modelChoices.toMutableList()
     val openRouter = openRouterFallbackChoices()
     val known = base.map { it.value }.toSet()
@@ -2006,15 +2019,49 @@ class AcpActivity : AppCompatActivity() {
     if (selectedCwd == "/root/project" || selectedCwd.startsWith("/root/project/")) {
       local.isChecked = true
     }
-    if (local.isChecked && (!Debian.probeOk(this) || !Debian.agyReady(this))) {
+    val engineName = engineValue()
+    val needDebian = !Debian.probeOk(this)
+    val needEngine = if (engineName == "opencode") !Debian.opencodeReady(this) else !Debian.agyReady(this)
+    if (local.isChecked && (needDebian || needEngine)) {
+      if (engineName == "opencode" && openRouterKey.text.toString().trim().isBlank()) {
+        appendLine("[error] OpenCode is agentic via OpenRouter — add an OpenRouter API key below, then tap Connect.")
+        status.text = "OpenRouter key required for OpenCode"
+        connectionPanel.visibility = View.VISIBLE
+        openRouterKey.requestFocus()
+        return
+      }
       connecting = true
       refreshStatus()
       btnConnect.isEnabled = false
-      appendLine("Preparing Debian 12, Git, and the official agent engine...")
+      appendLine(
+        if (engineName == "opencode") "Preparing Debian 12 and the OpenCode engine..."
+        else "Preparing Debian 12, Git, and the official agent engine..."
+      )
       lifecycleScope.launch {
         val ok = withContext(Dispatchers.IO) {
-          Debian.install(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } } &&
-            Debian.probeOk(this@AcpActivity) && Debian.agyReady(this@AcpActivity)
+          var ready = Debian.probeOk(this@AcpActivity)
+          if (!ready) {
+            ready = Debian.install(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } } &&
+              Debian.probeOk(this@AcpActivity)
+          }
+          if (!ready) return@withContext false
+          if (engineName == "opencode") {
+            val installed = Debian.opencodeReady(this@AcpActivity) ||
+              Debian.ensureOpencode(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } }
+            if (installed) {
+              Debian.writeOpencodeConfig(
+                this@AcpActivity,
+                openRouterKey.text.toString().trim(),
+                opencodeDefaultModel()
+              )
+            }
+            installed
+          } else {
+            Debian.agyReady(this@AcpActivity) || runCatching {
+              Debian.install(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } } &&
+                Debian.agyReady(this@AcpActivity)
+            }.getOrDefault(false)
+          }
         }
         btnConnect.isEnabled = true
         if (ok) {
@@ -2022,7 +2069,7 @@ class AcpActivity : AppCompatActivity() {
         } else {
           connecting = false
           status.text = "Local agent setup failed"
-          appendLine("[error] Debian or the official agent engine is not ready")
+          appendLine("[error] Debian or the ${engineLabel(engineName)} engine is not ready")
           showSetup("local Debian agent setup failed")
         }
       }
@@ -2086,6 +2133,23 @@ class AcpActivity : AppCompatActivity() {
     }
     val keyValue = apiKey.text.toString().trim().ifBlank { null }
     val openRouterValue = openRouterKey.text.toString().trim()
+    val engineName = engineValue()
+    if (engineName == "opencode" && openRouterValue.isBlank()) {
+      appendLine("[error] OpenCode is agentic via OpenRouter — add an OpenRouter API key below.")
+      status.text = "OpenRouter key required for OpenCode"
+      connecting = false
+      connectionPanel.visibility = View.VISIBLE
+      openRouterKey.requestFocus()
+      refreshUi()
+      return
+    }
+    if (engineName == "opencode") {
+      openRouterMode = false
+      prefs.edit().putBoolean("openrouter_mode", false).apply()
+      if (useLocalDebian) {
+        Debian.writeOpencodeConfig(this, openRouterValue, opencodeDefaultModel())
+      }
+    }
 
     prefs.edit()
       .putString("host", hostValue)
@@ -2095,6 +2159,14 @@ class AcpActivity : AppCompatActivity() {
       .apply()
     if (keyValue != null) authRepo.setApiKey(keyValue)
     authRepo.setOpenRouterApiKey(openRouterValue)
+
+    val engineChanged = prefs.getString("acp_session_engine", null) != engineName
+    val effectiveResume = if (engineChanged) null else resumeId
+    val modelForEngine = if (engineName == "opencode") {
+      selectedModelId?.takeIf { it.startsWith("openrouter/") }
+    } else {
+      selectedModelId
+    }
 
     connecting = true
     status.text = if (local.isChecked) "Connecting to Debian agent…" else "Connecting to $hostValue:$portValue…"
@@ -2111,12 +2183,13 @@ class AcpActivity : AppCompatActivity() {
             apiKey = keyValue,
             openRouterApiKey = openRouterValue.ifBlank { null },
             cwd = cwdValue,
-            model = selectedModelId,
+            model = modelForEngine,
             mode = selectedModeId?.takeUnless { it == "auto" } ?: "accept-edits",
             effort = selectedEffortId,
             extraOptions = currentSession.extraOptions.toMap(),
             localDebian = useLocalDebian,
-            resumeSessionId = resumeId,
+            engine = engineName,
+            resumeSessionId = effectiveResume,
             suppressReplayOnLoad = currentSession.items.isNotEmpty()
           ),
           lifecycleScope,
@@ -2131,6 +2204,7 @@ class AcpActivity : AppCompatActivity() {
           needsContextSeed = false
         }
         currentSession.acpSessionId = session.id
+        prefs.edit().putString("acp_session_engine", engineName).apply()
         populateOptions(session)
         AcpSessionStore.save(this@AcpActivity, currentSession)
         appendLine("Connected. Session ${session.id}")
@@ -2315,6 +2389,40 @@ class AcpActivity : AppCompatActivity() {
       ?: modelChoices.firstOrNull { it.value.contains("hydrogen", ignoreCase = true) }
       ?: modelChoices.firstOrNull { it.value.contains("gemini", ignoreCase = true) || it.name.contains("gemini", ignoreCase = true) }
 
+  private fun engineValue(): String = prefs.getString("engine", "agy") ?: "agy"
+
+  private fun engineLabel(value: String = engineValue()): String =
+    if (value == "opencode") "OpenCode" else "Antigravity (agy)"
+
+  private fun updateEngineToggle() {
+    if (::engineToggle.isInitialized) engineToggle.text = "Engine: ${engineLabel()}"
+  }
+
+  private fun opencodeDefaultModel(): String {
+    val saved = prefs.getString("openrouter_model", null)?.takeIf { it.isNotBlank() }
+      ?: "google/gemma-4-31b-it:free"
+    return saved.removePrefix("openrouter/")
+  }
+
+  private fun toggleEngine() {
+    val next = if (engineValue() == "opencode") "agy" else "opencode"
+    prefs.edit()
+      .putString("engine", next)
+      .putBoolean("openrouter_mode", false)
+      .apply()
+    openRouterMode = false
+    if (connected) disconnect()
+    connected = false
+    currentSession.acpSessionId = null
+    modelChoices = emptyList()
+    selectedModelId = null
+    selectedModeId = null
+    selectedEffortId = null
+    updateEngineToggle()
+    refreshUi()
+    Toast.makeText(this, "Engine: ${engineLabel(next)} — tap Connect", Toast.LENGTH_LONG).show()
+  }
+
   private fun selectOpenRouterModel(choice: AcpChoice) {
     val key = authRepo.getOpenRouterApiKey()
     if (key == null) {
@@ -2438,7 +2546,7 @@ class AcpActivity : AppCompatActivity() {
         switchModelConfirmed(geminiChoice)
       }
     }
-    if (openRouterKey != null && openRouterFallback != null) {
+    if (openRouterKey != null && openRouterFallback != null && engineValue() != "opencode") {
       actionPill("Continue with OpenRouter (${openRouterFallback.name})", primary = true) {
         selectOpenRouterModel(openRouterFallback)
         val last = currentSession.items.lastOrNull { it.kind == ChatItemKind.USER }?.text
@@ -2463,7 +2571,7 @@ class AcpActivity : AppCompatActivity() {
     })
     if (pinnedBottom) scrollToEnd(immediate = false)
 
-    if (openRouterKey != null && !openRouterMode && !autoFallbackAttempted && !working) {
+    if (openRouterKey != null && !openRouterMode && !autoFallbackAttempted && !working && engineValue() != "opencode") {
       autoFallbackAttempted = true
       val freeChoices = openRouterFallbackChoices().filter { it.value.endsWith(":free") }
       val choice = freeChoices.firstOrNull { it.value.contains("gemma") }
@@ -2730,10 +2838,12 @@ class AcpActivity : AppCompatActivity() {
     }
 
     // Update Model, Thinking Effort & Mode pills
-    val modelName = if (openRouterMode) {
-      "OpenRouter"
-    } else {
-      modelChoices.firstOrNull { it.value == selectedModelId }?.name
+    val modelName = when {
+      openRouterMode -> "OpenRouter"
+      engineValue() == "opencode" -> modelChoices.firstOrNull { it.value == selectedModelId }?.name
+        ?: selectedModelId
+        ?: "OpenCode"
+      else -> modelChoices.firstOrNull { it.value == selectedModelId }?.name
         ?: selectedModelId
         ?: "model"
     }
@@ -2782,17 +2892,18 @@ class AcpActivity : AppCompatActivity() {
       if (status.text != "Connection failed") status.text = "Offline · tap ⚙ to connect"
       return
     }
+    val engineLabelText = if (engineValue() == "opencode") "OpenCode" else "agy"
     val model = modelChoices.firstOrNull { it.value == selectedModelId }?.name ?: selectedModelId ?: "default"
     val effort = effortLabel()
     val modelLabel = if (effort != null) "$model ($effort)" else model
     val mode = modeChoices.firstOrNull { it.value == selectedModeId }?.name ?: selectedModeId ?: "default"
     val prefix = if (working) "Running" else "Connected"
     val turbo = if (prefs.getBoolean("turbo_mode", false)) " · 🚀 Turbo" else ""
-    if (openRouterMode) {
+    if (openRouterMode && engineValue() != "opencode") {
       status.text = "${if (working) "Running" else "Ready"} · OpenRouter · $openRouterModel"
       return
     }
-    status.text = "$prefix · $modelLabel · $mode$turbo"
+    status.text = "$prefix · $engineLabelText · $modelLabel · $mode$turbo"
   }
 
   // ------------------------------------------------------------------ Inline Permission Card

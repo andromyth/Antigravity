@@ -64,6 +64,7 @@ data class AcpConfig(
   val effort: String? = null,
   val extraOptions: Map<String, String> = emptyMap(),
   val localDebian: Boolean = false,
+  val engine: String = "agy",
   val resumeSessionId: String? = null,
   val suppressReplayOnLoad: Boolean = false
 )
@@ -117,7 +118,7 @@ class AcpEngine {
     this@AcpEngine.onPermission = onPermission
 
     val transport: AcpTransport = if (config.localDebian) {
-      ProcessTransport(context, config.apiKey, config.openRouterApiKey)
+      ProcessTransport(context, config.apiKey, config.openRouterApiKey, config.engine)
     } else {
       SocketTransport(config.host, config.port)
     }
@@ -156,7 +157,7 @@ class AcpEngine {
 
     var authWarning: String? = null
     var authAttempted = false
-    if (!config.apiKey.isNullOrBlank()) {
+    if (config.engine != "opencode" && !config.apiKey.isNullOrBlank()) {
       if (authMethods.isNotEmpty() && !authMethods.contains("gemini-api-key")) {
         authWarning =
           "agy did not offer Gemini API key authentication (available: ${authMethods.joinToString(", ")})."
@@ -182,6 +183,12 @@ class AcpEngine {
       }
       val lower = detail.lowercase()
       if (lower.contains("authentication required") || lower.contains("not authenticated") || lower.contains("unauthorized")) {
+        if (config.engine == "opencode") {
+          throw AcpException(
+            -32000,
+            "OpenCode has no provider credentials. Add an OpenRouter API key in Connection settings. ($detail)"
+          )
+        }
         throw AcpException(
           -32000,
           "agy is not signed in. Enter a Gemini API key, sign in with Google inside the Debian sandbox, " +

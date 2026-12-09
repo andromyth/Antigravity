@@ -8,15 +8,21 @@ import java.io.OutputStream
 class ProcessTransport(
   private val context: Context,
   private val apiKey: String? = null,
-  private val openRouterApiKey: String? = null
+  private val openRouterApiKey: String? = null,
+  private val engine: String = "agy"
 ) : AcpTransport {
   private var process: Process? = null
 
-  override val label: String get() = "local-debian:agy"
+  override val label: String get() = if (engine == "opencode") "local-debian:opencode" else "local-debian:agy"
 
   override fun open(): Pair<InputStream, OutputStream> {
-    val pb = Debian.guestProcess(context, "exec /usr/local/bin/agy acp")
-    if (!apiKey.isNullOrBlank()) {
+    val command = if (engine == "opencode") {
+      "exec /usr/local/bin/opencode --print-logs acp"
+    } else {
+      "exec /usr/local/bin/agy acp"
+    }
+    val pb = Debian.guestProcess(context, command)
+    if (engine != "opencode" && !apiKey.isNullOrBlank()) {
       pb.environment()["GEMINI_API_KEY"] = apiKey
     }
     if (!openRouterApiKey.isNullOrBlank()) {

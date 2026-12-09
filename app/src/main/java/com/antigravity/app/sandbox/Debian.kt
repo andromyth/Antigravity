@@ -37,6 +37,89 @@ object Debian {
   fun agyReady(c: Context): Boolean = agyPath(c).isFile && agyPath(c).canExecute()
   fun agyVersion(c: Context): String? =
     runCatching { File(dir(c), ".agy-version").takeIf { it.isFile }?.readText()?.trim()?.ifBlank { null } }.getOrNull()
+
+  private const val OPENCODE_TARBALL =
+    "https://github.com/anomalyco/opencode/releases/latest/download/opencode-linux-arm64.tar.gz"
+
+  fun opencodePath(c: Context): File = File(rootfsDir(c), "usr/local/bin/opencode")
+  fun opencodeReady(c: Context): Boolean = opencodePath(c).isFile && opencodePath(c).canExecute()
+  fun opencodeVersion(c: Context): String? =
+    runCatching { File(dir(c), ".opencode-version").takeIf { it.isFile }?.readText()?.trim()?.ifBlank { null } }.getOrNull()
+
+  /**
+   * Installs the official OpenCode CLI (Bun-compiled Linux arm64 build) into the
+   * Debian guest. OpenCode speaks ACP natively (`opencode acp`) and supports
+   * OpenRouter as a first-class provider, so the same ACP client can drive it
+   * agentically with an OpenRouter key — no Google quota involved.
+   */
+  fun ensureOpencode(c: Context, progress: (String) -> Unit): Boolean {
+    ensureDirs(c)
+    if (!extracted(c)) {
+      say(progress, "Debian rootfs is not installed yet — cannot install OpenCode")
+      return false
+    }
+    if (opencodeReady(c)) {
+      say(progress, "OpenCode ${opencodeVersion(c) ?: "engine"} ready")
+      return true
+    }
+    val script = """
+      set -e
+      mkdir -p /usr/local/bin /root/.local/share/opencode /root/.config/opencode
+      rm -rf /tmp/ocx /tmp/oc.tgz
+      mkdir -p /tmp/ocx
+      curl -fL --retry 3 --connect-timeout 20 -o /tmp/oc.tgz "$OPENCODE_TARBALL"
+      tar -xzf /tmp/oc.tgz -C /tmp/ocx
+      bin="${'$'}(find /tmp/ocx -maxdepth 4 -type f -name opencode | head -n1)"
+      [ -n "${'$'}bin" ] || { echo "opencode binary not found in archive"; exit 3; }
+      mv "${'$'}bin" /usr/local/bin/opencode
+      chmod 755 /usr/local/bin/opencode
+      rm -rf /tmp/ocx /tmp/oc.tgz
+    """.trimIndent()
+    say(progress, "downloading OpenCode engine (~132 MB, one-time)...")
+    val out = StringBuilder()
+    val rc = runGuest(c, script + "\n/usr/local/bin/opencode --version", out, 1800)
+    if (rc != 0 || !opencodeReady(c)) {
+      say(progress, "OpenCode install failed (rc=$rc): ${out.toString().takeLast(400)}")
+      return false
+    }
+    val version = out.lineSequence()
+      .map { it.trim() }
+      .lastOrNull { it.isNotEmpty() && !it.contains(' ') && it.first().isDigit() }
+      ?: "installed"
+    writeMarker(File(dir(c), ".opencode-version"), "$version\n")
+    say(progress, "OpenCode $version installed")
+    return true
+  }
+
+  /**
+   * Writes the provider credentials and default model that OpenCode reads from
+   * the guest HOME (/root). Model must be a catalog id like
+   * `google/gemma-4-31b-it:free`; it is prefixed with the provider id.
+   */
+  fun writeOpencodeConfig(c: Context, openRouterKey: String, model: String): Boolean {
+    if (openRouterKey.isBlank()) return false
+    return try {
+      val authDir = File(rootfsDir(c), "root/.local/share/opencode")
+      val cfgDir = File(rootfsDir(c), "root/.config/opencode")
+      authDir.mkdirs()
+      cfgDir.mkdirs()
+      val authFile = File(authDir, "auth.json")
+      val auth = runCatching { JSONObject(authFile.readText()) }.getOrDefault(JSONObject())
+      auth.put("openrouter", JSONObject().put("type", "api").put("key", openRouterKey.trim()))
+      authFile.writeText(auth.toString(2), Charsets.UTF_8)
+      val cfgFile = File(cfgDir, "opencode.json")
+      val cfg = runCatching { JSONObject(cfgFile.readText()) }.getOrDefault(JSONObject())
+      cfg.put("\$schema", "https://opencode.ai/config.json")
+      val id = model.trim().removePrefix("openrouter/")
+      cfg.put("model", "openrouter/$id")
+      cfg.put("autoupdate", false)
+      cfgFile.writeText(cfg.toString(2), Charsets.UTF_8)
+      true
+    } catch (e: Exception) {
+      android.util.Log.w("antigravity-debian", "writeOpencodeConfig failed: ${e.message}")
+      false
+    }
+  }
   fun homeDir(c: Context): File {
     val f = File(c.filesDir, "home")
     if (!f.exists()) f.mkdirs()
