@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
   private lateinit var btnNew: TextView
   private lateinit var btnSignIn: TextView
   private lateinit var btnApiKey: TextView
+  private lateinit var btnOpenRouter: TextView
   private lateinit var btnArtifacts: TextView
   private lateinit var btnAcp: TextView
   private lateinit var btnGithub: TextView
@@ -151,6 +152,7 @@ class MainActivity : AppCompatActivity() {
     btnNew = findViewById(R.id.btn_new)
     btnSignIn = findViewById(R.id.btn_signin)
     btnApiKey = findViewById(R.id.btn_apikey)
+    btnOpenRouter = findViewById(R.id.btn_openrouter)
     btnArtifacts = findViewById(R.id.btn_artifacts)
     btnAcp = findViewById(R.id.btn_acp)
     btnGithub = findViewById(R.id.btn_github)
@@ -198,6 +200,7 @@ class MainActivity : AppCompatActivity() {
       }
     }
     btnApiKey.setOnClickListener { promptForApiKey() }
+    btnOpenRouter.setOnClickListener { promptForOpenRouterApiKey() }
     btnAcp.setOnClickListener {
       startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java))
     }
