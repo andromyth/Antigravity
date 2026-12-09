@@ -1485,10 +1485,11 @@ class AcpActivity : AppCompatActivity() {
 
   private fun showModelSheet() {
     val sheet = AppSheet.show(this, "Model", if (connected) "Select active model" else "Connect to load available models") ?: return
-    if (modelChoices.isEmpty()) {
+    val choices = buildModelChoices()
+    if (choices.isEmpty()) {
       sheet.msg("No model options reported yet. Connect to the ACP engine first.")
     } else {
-      for (choice in modelChoices) {
+      for (choice in choices) {
         val active = choice.value == selectedModelId
         sheet.row("◈", choice.name, choice.value, getColor(R.color.primary), active = active) {
           sheet.dismiss()
@@ -1497,6 +1498,14 @@ class AcpActivity : AppCompatActivity() {
       }
     }
     sheet.pill("Close", AppSheet.QUIET)
+  }
+
+  private fun buildModelChoices(): List<AcpChoice> {
+    val base = modelChoices.toMutableList()
+    val openRouter = openRouterFallbackChoices()
+    val known = base.map { it.value }.toSet()
+    base.addAll(openRouter.filterNot { it.value in known })
+    return base
   }
 
   private fun showEffortSheet() {
