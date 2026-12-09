@@ -148,6 +148,7 @@ class AcpActivity : AppCompatActivity() {
   private var lastScrollY = 0
 
   private var modelChoices: List<AcpChoice> = emptyList()
+  private var autoFallbackAttempted = false
   private var openRouterMode = false
   private var openRouterModel: String? = null
   private val openRouterApi = OpenRouterApi(defaultClient())
@@ -834,6 +835,7 @@ class AcpActivity : AppCompatActivity() {
     cwdValue.trimEnd('/') + "/" + relative
 
   private fun dispatchPrompt(text: String, attachments: List<ChatAttachment> = emptyList()) {
+    autoFallbackAttempted = false
     val titleSeed = text.ifBlank { attachments.firstOrNull()?.name ?: "Attachment" }
     if (currentSession.items.none { it.kind == ChatItemKind.USER } && currentSession.title == "New chat") {
       currentSession.title = AcpSessionStore.deriveTitle(titleSeed)
@@ -2460,6 +2462,25 @@ class AcpActivity : AppCompatActivity() {
       bottomMargin = AppSheet.dp(this@AcpActivity, 8)
     })
     if (pinnedBottom) scrollToEnd(immediate = false)
+
+    if (openRouterKey != null && !openRouterMode && !autoFallbackAttempted && !working) {
+      autoFallbackAttempted = true
+      val freeChoices = openRouterFallbackChoices().filter { it.value.endsWith(":free") }
+      val choice = freeChoices.firstOrNull { it.value.contains("gemma") }
+        ?: freeChoices.firstOrNull()
+        ?: openRouterFallback
+      if (choice != null) {
+        val note = ChatItem(
+          kind = ChatItemKind.SYSTEM,
+          text = "Google quota reached — continuing automatically with OpenRouter (${choice.name})."
+        )
+        currentSession.items.add(note)
+        addSystemNoteView(note)
+        selectOpenRouterModel(choice)
+        val last = currentSession.items.lastOrNull { it.kind == ChatItemKind.USER }?.text
+        if (!last.isNullOrBlank()) dispatchOpenRouterPrompt(last)
+      }
+    }
   }
 
   /**
