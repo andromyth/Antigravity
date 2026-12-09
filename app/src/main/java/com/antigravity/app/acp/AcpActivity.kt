@@ -36,6 +36,8 @@ import com.antigravity.app.data.Attachments
 import com.antigravity.app.data.AuthRepository
 import com.antigravity.app.data.ChatAttachment
 import com.antigravity.app.data.GithubApi
+import com.antigravity.app.data.OpenRouterApi
+import com.antigravity.app.data.OpenRouterMessage
 import com.antigravity.app.data.ProjectsStore
 import com.antigravity.app.data.defaultClient
 import com.antigravity.app.github.GitRepoHelper
@@ -146,6 +148,9 @@ class AcpActivity : AppCompatActivity() {
   private var lastScrollY = 0
 
   private var modelChoices: List<AcpChoice> = emptyList()
+  private var openRouterMode = false
+  private var openRouterModel: String? = null
+  private val openRouterApi = OpenRouterApi(defaultClient())
   private var modeChoices: List<AcpChoice> = emptyList()
   private var effortChoices: List<AcpChoice> = emptyList()
   private var extraOptions: List<AcpOption> = emptyList()
@@ -291,6 +296,8 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun initSession() {
+    openRouterMode = prefs.getBoolean("openrouter_mode", false)
+    openRouterModel = prefs.getString("openrouter_model", null)
     val activeCwd = cwd.text.toString().trim()
     val requestedId = intent.getStringExtra("session_id")
     val loaded = if (!requestedId.isNullOrBlank()) {
@@ -851,6 +858,11 @@ class AcpActivity : AppCompatActivity() {
       fallbackText
     }
 
+    if (openRouterMode) {
+      dispatchOpenRouterPrompt(fallbackText)
+      return
+    }
+
     val cwdValue = cwd.text.toString().trim()
     val useLocalDebian = local.isChecked
 
@@ -872,6 +884,57 @@ class AcpActivity : AppCompatActivity() {
           refreshUi()
         }
       }
+    }
+  }
+
+  private fun dispatchOpenRouterPrompt(prompt: String) {
+    val key = authRepo.getOpenRouterApiKey()
+    val model = openRouterModel
+    if (key == null || model.isNullOrBlank()) {
+      openRouterMode = false
+      prefs.edit().putBoolean("openrouter_mode", false).apply()
+      Toast.makeText(this, "OpenRouter key/model missing — falling back to the agent", Toast.LENGTH_LONG).show()
+      return
+    }
+    working = true
+    syncTyping("OpenRouter thinking…")
+    refreshUi()
+    lifecycleScope.launch {
+      val result = withContext(Dispatchers.IO) {
+        runCatching {
+          val history = currentSession.items
+            .filter { it.kind == ChatItemKind.USER || it.kind == ChatItemKind.AI }
+            .takeLast(20)
+            .map {
+              OpenRouterMessage(
+                if (it.kind == ChatItemKind.USER) "user" else "assistant",
+                it.text
+              )
+            }
+            .toMutableList()
+          if (history.isEmpty() || history.last().role != "user" || history.last().content != prompt) {
+            history.add(OpenRouterMessage("user", prompt))
+          }
+          openRouterApi.chat(key, model, history)
+        }
+      }
+      working = false
+      result.onSuccess { answer ->
+        val item = ChatItem(kind = ChatItemKind.AI, text = answer, model = "OpenRouter · $model")
+        currentSession.items.add(item)
+        addCompletedAiBubbleView(item)
+        AcpSessionStore.save(this@AcpActivity, currentSession)
+      }.onFailure { err ->
+        val item = ChatItem(kind = ChatItemKind.AI, text = "[OpenRouter error] ${err.message}", model = "OpenRouter")
+        currentSession.items.add(item)
+        addCompletedAiBubbleView(item)
+        AcpSessionStore.save(this@AcpActivity, currentSession)
+        appendLine("[openrouter error] ${err.message}")
+      }
+      finalizeActiveTurn()
+      syncTyping()
+      refreshUi()
+      if (pinnedBottom) scrollToEnd(immediate = false)
     }
   }
 
@@ -1486,14 +1549,20 @@ class AcpActivity : AppCompatActivity() {
   private fun showModelSheet() {
     val sheet = AppSheet.show(this, "Model", if (connected) "Engine models + OpenRouter (incl. free)" else "Connect for engine models; OpenRouter models are available offline") ?: return
     val choices = buildModelChoices()
+    val openRouterIds = openRouterFallbackChoices().map { it.value }.toSet()
     if (choices.isEmpty()) {
       sheet.msg("No model options reported yet. Connect to the ACP engine first.")
     } else {
       for (choice in choices) {
-        val active = choice.value == selectedModelId
+        val active = if (choice.value in openRouterIds) {
+          openRouterMode && choice.value == openRouterModel
+        } else {
+          !openRouterMode && choice.value == selectedModelId
+        }
         sheet.row("◈", choice.name, choice.value, getColor(R.color.primary), active = active) {
           sheet.dismiss()
-          switchModelConfirmed(choice)
+          if (choice.value in openRouterIds) selectOpenRouterModel(choice)
+          else switchModelConfirmed(choice)
         }
       }
     }
@@ -2244,6 +2313,25 @@ class AcpActivity : AppCompatActivity() {
       ?: modelChoices.firstOrNull { it.value.contains("hydrogen", ignoreCase = true) }
       ?: modelChoices.firstOrNull { it.value.contains("gemini", ignoreCase = true) || it.name.contains("gemini", ignoreCase = true) }
 
+  private fun selectOpenRouterModel(choice: AcpChoice) {
+    val key = authRepo.getOpenRouterApiKey()
+    if (key == null) {
+      Toast.makeText(this, "Add an OpenRouter API key first (cloud screen or ⚙ connection panel)", Toast.LENGTH_LONG).show()
+      connectionPanel.visibility = View.VISIBLE
+      openRouterKey.requestFocus()
+      return
+    }
+    openRouterMode = true
+    openRouterModel = choice.value
+    prefs.edit()
+      .putBoolean("openrouter_mode", true)
+      .putString("openrouter_model", choice.value)
+      .apply()
+    appendLine("[openrouter] model set to ${choice.value} — prompts will use the OpenRouter API directly")
+    Toast.makeText(this, "OpenRouter mode: ${choice.name}", Toast.LENGTH_LONG).show()
+    refreshUi()
+  }
+
   private fun openRouterFallbackChoices(): List<AcpChoice> = listOf(
     AcpChoice("meta/muse-ember-1.1:free", "OpenRouter · Meta: Muse Ember 1.1 (free)"),
     AcpChoice("~recursive/flint-latest:free", "OpenRouter · Recursive: Flint Latest (free)"),
@@ -2349,8 +2437,10 @@ class AcpActivity : AppCompatActivity() {
       }
     }
     if (openRouterKey != null && openRouterFallback != null) {
-      actionPill("Use OpenRouter fallback (${openRouterFallback.name})", primary = true) {
-        switchModelConfirmed(openRouterFallback)
+      actionPill("Continue with OpenRouter (${openRouterFallback.name})", primary = true) {
+        selectOpenRouterModel(openRouterFallback)
+        val last = currentSession.items.lastOrNull { it.kind == ChatItemKind.USER }?.text
+        if (!last.isNullOrBlank()) dispatchOpenRouterPrompt(last)
       }
     }
     if (local.isChecked) {
@@ -2619,9 +2709,13 @@ class AcpActivity : AppCompatActivity() {
     }
 
     // Update Model, Thinking Effort & Mode pills
-    val modelName = modelChoices.firstOrNull { it.value == selectedModelId }?.name
-      ?: selectedModelId
-      ?: "model"
+    val modelName = if (openRouterMode) {
+      "OpenRouter"
+    } else {
+      modelChoices.firstOrNull { it.value == selectedModelId }?.name
+        ?: selectedModelId
+        ?: "model"
+    }
     chipModel.text = "$modelName ▾"
 
     val effortName = effortLabel()
@@ -2673,6 +2767,10 @@ class AcpActivity : AppCompatActivity() {
     val mode = modeChoices.firstOrNull { it.value == selectedModeId }?.name ?: selectedModeId ?: "default"
     val prefix = if (working) "Running" else "Connected"
     val turbo = if (prefs.getBoolean("turbo_mode", false)) " · 🚀 Turbo" else ""
+    if (openRouterMode) {
+      status.text = "${if (working) "Running" else "Ready"} · OpenRouter · $openRouterModel"
+      return
+    }
     status.text = "$prefix · $modelLabel · $mode$turbo"
   }
 
