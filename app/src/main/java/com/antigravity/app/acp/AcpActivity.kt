@@ -141,6 +141,7 @@ class AcpActivity : AppCompatActivity() {
 
   private var connected = false
   private var connecting = false
+  private var switchingSession = false
   private var working = false
   private var sandboxRecoveryAttempted = false
   private var pinnedBottom = true
@@ -177,7 +178,7 @@ class AcpActivity : AppCompatActivity() {
 
     bindViews()
     initConnectionFields()
-    initSession()
+    initSession(savedInstanceState)
     setupScrollAndTyping()
     setupComposerAndHeader()
     setupGitRepoFeatures()
@@ -300,17 +301,30 @@ class AcpActivity : AppCompatActivity() {
     btnSetup.setOnClickListener { showSetup(null) }
   }
 
-  private fun initSession() {
+  private fun initSession(savedInstanceState: Bundle?) {
     openRouterMode = prefs.getBoolean("openrouter_mode", false)
     openRouterModel = prefs.getString("openrouter_model", null)
-    val activeCwd = cwd.text.toString().trim()
-    val requestedId = intent.getStringExtra("session_id")
-    val loaded = if (!requestedId.isNullOrBlank()) {
-      AcpSessionStore.load(this, requestedId)
-    } else {
-      AcpSessionStore.latestForCwd(this, activeCwd)
+    val activeCwd = AcpSessionStore.workspaceKey(cwd.text.toString())
+    cwd.setText(activeCwd)
+    val savedSessionId = savedInstanceState?.getString("active_acp_session_id")
+    val requestedId = savedSessionId ?: intent.getStringExtra("session_id")
+    val forceNewChat = intent.getBooleanExtra("new_chat", false) &&
+      savedSessionId.isNullOrBlank() && intent.getStringExtra("session_id").isNullOrBlank()
+    val loaded = when {
+      forceNewChat -> null
+      !requestedId.isNullOrBlank() -> {
+        val candidate = AcpSessionStore.load(this, requestedId)
+        candidate?.takeIf { sameWorkspace(it.cwd, activeCwd) } ?: run {
+          if (candidate != null) {
+            Toast.makeText(this, "That chat belongs to another workspace. A fresh chat was opened.", Toast.LENGTH_LONG).show()
+          }
+          null
+        }
+      }
+      else -> AcpSessionStore.latestForCwd(this, activeCwd)
     }
-    currentSession = loaded ?: StoredAcpSession(cwd = activeCwd)
+    currentSession = loaded ?: StoredAcpSession(cwd = activeCwd, engine = engineValue())
+    if (forceNewChat) AcpSessionStore.save(this, currentSession)
     selectedModelId = currentSession.model
     selectedModeId = currentSession.mode
     selectedEffortId = currentSession.effort
@@ -319,6 +333,38 @@ class AcpActivity : AppCompatActivity() {
     sessionCost = null
     needsContextSeed = currentSession.items.isNotEmpty()
     renderStoredSession()
+  }
+
+  private fun sameWorkspace(first: String, second: String): Boolean {
+    val a = AcpSessionStore.workspaceKey(first)
+    val b = AcpSessionStore.workspaceKey(second)
+    return a.isNotBlank() && b.isNotBlank() && a == b
+  }
+
+  /**
+   * A chat is permanently bound to the workspace where it was created.
+   * Preserve the old transcript, but never carry its ACP ID or local memory
+   * into a different workspace.
+   */
+  private fun resetSessionForWorkspace(targetPath: String): Boolean {
+    val targetCwd = AcpSessionStore.workspaceKey(targetPath)
+    if (sameWorkspace(currentSession.cwd, targetCwd)) return false
+
+    AcpSessionStore.save(this, currentSession)
+    currentSession = StoredAcpSession(
+      cwd = targetCwd,
+      model = selectedModelId,
+      mode = selectedModeId,
+      effort = selectedEffortId,
+      engine = engineValue()
+    )
+    needsContextSeed = false
+    usedTokens = null
+    contextSize = null
+    sessionCost = null
+    renderStoredSession()
+    AcpSessionStore.save(this, currentSession)
+    return true
   }
 
   private fun renderStoredSession() {
@@ -839,6 +885,39 @@ class AcpActivity : AppCompatActivity() {
     cwdValue.trimEnd('/') + "/" + relative
 
   private fun dispatchPrompt(text: String, attachments: List<ChatAttachment> = emptyList()) {
+    if (switchingSession) {
+      input.setText(text)
+      pendingAttachments.addAll(attachments)
+      renderAttachTray()
+      Toast.makeText(this, "Chat is switching. Your prompt was kept; send it again when ready.", Toast.LENGTH_LONG).show()
+      return
+    }
+    val cwdValue = AcpSessionStore.workspaceKey(cwd.text.toString())
+    if (!sameWorkspace(currentSession.cwd, cwdValue)) {
+      val sheet = AppSheet.show(
+        this,
+        "Workspace changed",
+        "This conversation is saved for ${currentSession.cwd}. Start a separate chat for $cwdValue? The existing conversation will remain saved."
+      )
+      if (sheet != null) {
+        sheet.pill("Start separate chat", AppSheet.PRIMARY) {
+          sheet.dismiss()
+          startNewChat { dispatchPrompt(text, attachments) }
+        }
+        sheet.pill("Cancel", AppSheet.QUIET) {
+          sheet.dismiss()
+          input.setText(text)
+          pendingAttachments.addAll(attachments)
+          renderAttachTray()
+        }
+      } else {
+        input.setText(text)
+        pendingAttachments.addAll(attachments)
+        renderAttachTray()
+        Toast.makeText(this, "Start a new chat before sending to a different workspace.", Toast.LENGTH_LONG).show()
+      }
+      return
+    }
     autoFallbackAttempted = false
     val titleSeed = text.ifBlank { attachments.firstOrNull()?.name ?: "Attachment" }
     if (currentSession.items.none { it.kind == ChatItemKind.USER } && currentSession.title == "New chat") {
@@ -869,7 +948,6 @@ class AcpActivity : AppCompatActivity() {
       return
     }
 
-    val cwdValue = cwd.text.toString().trim()
     val useLocalDebian = local.isChecked
 
     working = true
@@ -902,45 +980,68 @@ class AcpActivity : AppCompatActivity() {
       Toast.makeText(this, "OpenRouter key/model missing — falling back to the agent", Toast.LENGTH_LONG).show()
       return
     }
+
+    // Capture both the source chat and its history before the request leaves
+    // the UI thread. Never read/write whichever chat happens to be selected
+    // when the network response eventually arrives.
+    val sourceSessionId = currentSession.id
+    val sourceWorkspace = currentSession.cwd
+    val history = currentSession.items
+      .filter { it.kind == ChatItemKind.USER || it.kind == ChatItemKind.AI }
+      .takeLast(20)
+      .map {
+        OpenRouterMessage(
+          if (it.kind == ChatItemKind.USER) "user" else "assistant",
+          it.text
+        )
+      }
+      .toMutableList()
+    if (history.isEmpty() || history.last().role != "user" || history.last().content != prompt) {
+      history.add(OpenRouterMessage("user", prompt))
+    }
+
     working = true
     syncTyping("OpenRouter thinking…")
     refreshUi()
     lifecycleScope.launch {
       val result = withContext(Dispatchers.IO) {
-        runCatching {
-          val history = currentSession.items
-            .filter { it.kind == ChatItemKind.USER || it.kind == ChatItemKind.AI }
-            .takeLast(20)
-            .map {
-              OpenRouterMessage(
-                if (it.kind == ChatItemKind.USER) "user" else "assistant",
-                it.text
-              )
+        runCatching { openRouterApi.chat(key, model, history) }
+      }
+      val isSourceActive = currentSession.id == sourceSessionId
+      val destination = if (isSourceActive) {
+        currentSession
+      } else {
+        AcpSessionStore.load(this@AcpActivity, sourceSessionId)
+      }
+      if (destination != null && sameWorkspace(destination.cwd, sourceWorkspace)) {
+        result.fold(
+          onSuccess = { answer ->
+            val item = ChatItem(kind = ChatItemKind.AI, text = answer, model = "OpenRouter · $model")
+            destination.items.add(item)
+            AcpSessionStore.save(this@AcpActivity, destination)
+            if (isSourceActive) addCompletedAiBubbleView(item)
+          },
+          onFailure = { err ->
+            val item = ChatItem(kind = ChatItemKind.AI, text = "[OpenRouter error] ${err.message}", model = "OpenRouter")
+            destination.items.add(item)
+            AcpSessionStore.save(this@AcpActivity, destination)
+            if (isSourceActive) {
+              addCompletedAiBubbleView(item)
+              appendLine("[openrouter error] ${err.message}")
             }
-            .toMutableList()
-          if (history.isEmpty() || history.last().role != "user" || history.last().content != prompt) {
-            history.add(OpenRouterMessage("user", prompt))
           }
-          openRouterApi.chat(key, model, history)
-        }
+        )
       }
-      working = false
-      result.onSuccess { answer ->
-        val item = ChatItem(kind = ChatItemKind.AI, text = answer, model = "OpenRouter · $model")
-        currentSession.items.add(item)
-        addCompletedAiBubbleView(item)
-        AcpSessionStore.save(this@AcpActivity, currentSession)
-      }.onFailure { err ->
-        val item = ChatItem(kind = ChatItemKind.AI, text = "[OpenRouter error] ${err.message}", model = "OpenRouter")
-        currentSession.items.add(item)
-        addCompletedAiBubbleView(item)
-        AcpSessionStore.save(this@AcpActivity, currentSession)
-        appendLine("[openrouter error] ${err.message}")
+
+      // A stale request may finish after the user has switched chats. It may
+      // update only its originating transcript, never the newly active chat.
+      if (isSourceActive) {
+        working = false
+        finalizeActiveTurn()
+        syncTyping()
+        refreshUi()
+        if (pinnedBottom) scrollToEnd(immediate = false)
       }
-      finalizeActiveTurn()
-      syncTyping()
-      refreshUi()
-      if (pinnedBottom) scrollToEnd(immediate = false)
     }
   }
 
@@ -963,6 +1064,13 @@ class AcpActivity : AppCompatActivity() {
       AcpSessionStore.save(this, currentSession)
     }
     super.onPause()
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    if (::currentSession.isInitialized) {
+      outState.putString("active_acp_session_id", currentSession.id)
+    }
+    super.onSaveInstanceState(outState)
   }
 
   override fun onResume() {
@@ -1250,15 +1358,13 @@ class AcpActivity : AppCompatActivity() {
       startNewChat()
     }
 
-    val allSessions = AcpSessionStore.list(this)
-    val currentCwd = cwd.text.toString().trim()
-    val sorted = allSessions.sortedWith(
-      compareByDescending<StoredAcpSession> { it.cwd == currentCwd }
-        .thenByDescending { it.updatedAt }
-    )
+    val currentCwd = AcpSessionStore.workspaceKey(cwd.text.toString())
+    // The session picker is scoped to the active workspace. To open another
+    // project's chats, open that project from the home screen first.
+    val sorted = AcpSessionStore.list(this, currentCwd).sortedByDescending { it.updatedAt }
 
     if (sorted.isEmpty()) {
-      sheet.msg("No saved chats yet.")
+      sheet.msg("No saved chats for this workspace yet.")
     } else {
       for (s in sorted) {
         val isCurrent = s.id == currentSession.id
@@ -1380,16 +1486,23 @@ class AcpActivity : AppCompatActivity() {
     acts.pill("Cancel", AppSheet.QUIET)
   }
 
-  private fun startNewChat() {
+  private fun startNewChat(afterReady: (() -> Unit)? = null) {
+    if (connecting || switchingSession) {
+      Toast.makeText(this, "Wait for the current connection or chat switch to finish.", Toast.LENGTH_LONG).show()
+      return
+    }
     if (working) stopCurrentRun()
     AcpSessionStore.save(this, currentSession)
 
-    val activeCwd = cwd.text.toString().trim()
+    val activeCwd = AcpSessionStore.workspaceKey(cwd.text.toString())
+    cwd.setText(activeCwd)
+    if (connected) switchingSession = true
     currentSession = StoredAcpSession(
       cwd = activeCwd,
       model = selectedModelId,
       mode = selectedModeId,
-      effort = selectedEffortId
+      effort = selectedEffortId,
+      engine = engineValue()
     )
     needsContextSeed = false
     usedTokens = null
@@ -1399,6 +1512,8 @@ class AcpActivity : AppCompatActivity() {
     AcpSessionStore.save(this, currentSession)
 
     if (connected) {
+      val localSessionId = currentSession.id
+      val preferredOptions = currentSession.extraOptions.toMap()
       lifecycleScope.launch {
         runCatching {
           engine.switchSession(
@@ -1407,23 +1522,47 @@ class AcpActivity : AppCompatActivity() {
             preferredModel = selectedModelId,
             preferredMode = selectedModeId,
             preferredEffort = selectedEffortId,
-            preferredOptions = currentSession.extraOptions,
+            preferredOptions = preferredOptions,
             suppressReplayOnLoad = false
           )
         }.onSuccess { session ->
+          if (currentSession.id != localSessionId || !sameWorkspace(currentSession.cwd, activeCwd)) return@onSuccess
+          switchingSession = false
           currentSession.acpSessionId = session.id
+          currentSession.engine = engineValue()
           AcpSessionStore.save(this@AcpActivity, currentSession)
+          refreshUi()
+          afterReady?.invoke()
+        }.onFailure { error ->
+          if (currentSession.id != localSessionId) return@onFailure
+          switchingSession = false
+          connected = false
+          appendLine("[error] Could not start a separate chat: ${error.message}")
+          connectionPanel.visibility = View.VISIBLE
           refreshUi()
         }
       }
+    } else {
+      switchingSession = false
+      afterReady?.invoke()
     }
   }
 
   private fun switchToStoredSession(target: StoredAcpSession) {
+    if (connecting || switchingSession) {
+      Toast.makeText(this, "Wait for the current connection or chat switch to finish.", Toast.LENGTH_LONG).show()
+      return
+    }
+    val activeCwd = AcpSessionStore.workspaceKey(cwd.text.toString())
+    if (!sameWorkspace(target.cwd, activeCwd)) {
+      Toast.makeText(this, "That chat belongs to another workspace. Open its project first.", Toast.LENGTH_LONG).show()
+      return
+    }
     if (working) stopCurrentRun()
     AcpSessionStore.save(this, currentSession)
 
     val reloaded = AcpSessionStore.load(this, target.id) ?: target
+    if (connected) switchingSession = true
     currentSession = reloaded
     selectedModelId = reloaded.model ?: selectedModelId
     selectedModeId = reloaded.mode ?: selectedModeId
@@ -1440,26 +1579,40 @@ class AcpActivity : AppCompatActivity() {
     renderStoredSession()
 
     if (connected) {
+      val localSessionId = reloaded.id
+      val resumeForTarget = reloaded.acpSessionId?.takeIf { reloaded.engine == engineValue() }
       lifecycleScope.launch {
         runCatching {
           engine.switchSession(
-            cwd = cwd.text.toString().trim(),
-            resumeSessionId = reloaded.acpSessionId,
+            cwd = activeCwd,
+            resumeSessionId = resumeForTarget,
             preferredModel = reloaded.model ?: selectedModelId,
             preferredMode = reloaded.mode ?: selectedModeId,
             preferredEffort = reloaded.effort ?: selectedEffortId,
             preferredOptions = reloaded.extraOptions,
-            suppressReplayOnLoad = reloaded.items.isNotEmpty()
+            suppressReplayOnLoad = resumeForTarget != null && reloaded.items.isNotEmpty()
           )
         }.onSuccess { session ->
-          if (session.id == reloaded.acpSessionId) {
+          if (currentSession.id != localSessionId || !sameWorkspace(currentSession.cwd, activeCwd)) return@onSuccess
+          switchingSession = false
+          if (session.id == resumeForTarget) {
             needsContextSeed = false
           }
           currentSession.acpSessionId = session.id
+          currentSession.engine = engineValue()
           AcpSessionStore.save(this@AcpActivity, currentSession)
+          refreshUi()
+        }.onFailure { error ->
+          if (currentSession.id != localSessionId) return@onFailure
+          switchingSession = false
+          connected = false
+          appendLine("[error] Could not restore this chat: ${error.message}")
+          connectionPanel.visibility = View.VISIBLE
           refreshUi()
         }
       }
+    } else {
+      switchingSession = false
     }
   }
 
@@ -2151,6 +2304,8 @@ class AcpActivity : AppCompatActivity() {
       }
     }
 
+    val workspaceChanged = resetSessionForWorkspace(cwdValue)
+
     prefs.edit()
       .putString("host", hostValue)
       .putString("port", portValue.toString())
@@ -2161,7 +2316,12 @@ class AcpActivity : AppCompatActivity() {
     authRepo.setOpenRouterApiKey(openRouterValue)
 
     val engineChanged = prefs.getString("acp_session_engine", null) != engineName
-    val effectiveResume = if (engineChanged) null else resumeId
+    val sessionIdentityMatches = !workspaceChanged &&
+      sameWorkspace(currentSession.cwd, cwdValue) &&
+      currentSession.engine == engineName &&
+      !resumeId.isNullOrBlank() &&
+      resumeId == currentSession.acpSessionId
+    val effectiveResume = if (engineChanged || !sessionIdentityMatches) null else resumeId
     val modelForEngine = if (engineName == "opencode") {
       selectedModelId?.takeIf { it.startsWith("openrouter/") }
     } else {
@@ -2173,6 +2333,10 @@ class AcpActivity : AppCompatActivity() {
     btnConnect.isEnabled = false
     appendLine(if (local.isChecked) "Connecting to local Debian agent ($cwdValue)" else "Connecting to $hostValue:$portValue ($cwdValue)")
 
+    val connectingConversationId = currentSession.id
+    val connectingWorkspace = AcpSessionStore.workspaceKey(cwdValue)
+    val connectionOptions = currentSession.extraOptions.toMap()
+    val connectionHasTranscript = currentSession.items.isNotEmpty()
     lifecycleScope.launch {
       try {
         val session = engine.connect(
@@ -2186,24 +2350,43 @@ class AcpActivity : AppCompatActivity() {
             model = modelForEngine,
             mode = selectedModeId?.takeUnless { it == "auto" } ?: "accept-edits",
             effort = selectedEffortId,
-            extraOptions = currentSession.extraOptions.toMap(),
+            extraOptions = connectionOptions,
             localDebian = useLocalDebian,
             engine = engineName,
             resumeSessionId = effectiveResume,
-            suppressReplayOnLoad = currentSession.items.isNotEmpty()
+            suppressReplayOnLoad = effectiveResume != null && connectionHasTranscript
           ),
           lifecycleScope,
-          { event -> runOnUiThread { render(event) } },
+          { event ->
+            runOnUiThread {
+              if (!switchingSession || event is AcpEvent.Ready) render(event)
+            }
+          },
           { params -> askPermission(params) }
         )
+        // A user may switch chats while the transport is connecting. Do not
+        // attach the new remote session to a different local conversation.
+        if (currentSession.id != connectingConversationId ||
+          !sameWorkspace(currentSession.cwd, connectingWorkspace) ||
+          !sameWorkspace(cwd.text.toString(), connectingWorkspace)
+        ) {
+          engine.close()
+          connected = false
+          connecting = false
+          connectionPanel.visibility = View.VISIBLE
+          appendLine("[guard] Chat changed during connection. Reconnect to bind the agent to the selected chat.")
+          refreshUi()
+          return@launch
+        }
         connected = true
         connecting = false
         connectionPanel.visibility = View.GONE
         BackgroundRunner.ensureRunning(this@AcpActivity)
-        if (session.id == resumeId) {
+        if (session.id == effectiveResume) {
           needsContextSeed = false
         }
         currentSession.acpSessionId = session.id
+        currentSession.engine = engineName
         prefs.edit().putString("acp_session_engine", engineName).apply()
         populateOptions(session)
         AcpSessionStore.save(this@AcpActivity, currentSession)
@@ -2232,6 +2415,7 @@ class AcpActivity : AppCompatActivity() {
     engine.close()
     connected = false
     connecting = false
+    switchingSession = false
     working = false
     finalizeActiveTurn()
     syncTyping()

@@ -3,6 +3,7 @@ package com.antigravity.app.acp
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -96,6 +97,7 @@ sealed class AcpEvent {
 }
 
 class AcpEngine {
+  private val sessionSwitchMutex = Mutex()
   private var client: AcpClient? = null
   private var onEvent: ((AcpEvent) -> Unit)? = null
   private var onPermission: (suspend (JSONObject) -> JSONObject)? = null
@@ -217,17 +219,27 @@ class AcpEngine {
     preferredEffort: String? = null,
     preferredOptions: Map<String, String> = emptyMap(),
     suppressReplayOnLoad: Boolean = false
-  ): AcpSession = withContext(Dispatchers.IO) {
-    val c = client ?: throw AcpException(-32000, "Not connected")
-    val prevModel = preferredModel ?: session?.currentModel
-    val prevMode = preferredMode ?: session?.currentMode
-    val prevEffort = preferredEffort ?: session?.effortOption?.current?.ifBlank { null }
-    val parsed = openOrResumeSession(c, cwd, resumeSessionId, suppressReplayOnLoad)
-    session = parsed
-    applyInitialPreferences(prevModel, prevMode, prevEffort, preferredOptions)
-    val ready = session ?: parsed
-    onEvent?.invoke(AcpEvent.Ready(ready, emptyList()))
-    ready
+  ): AcpSession {
+    sessionSwitchMutex.lock()
+    try {
+      return withContext(Dispatchers.IO) {
+        val c = client ?: throw AcpException(-32000, "Not connected")
+        val prevModel = preferredModel ?: session?.currentModel
+        val prevMode = preferredMode ?: session?.currentMode
+        val prevEffort = preferredEffort ?: session?.effortOption?.current?.ifBlank { null }
+        // Stop attributing late notifications from the old agent session while
+        // the replacement session is being loaded or created.
+        session = null
+        val parsed = openOrResumeSession(c, cwd, resumeSessionId, suppressReplayOnLoad)
+        session = parsed
+        applyInitialPreferences(prevModel, prevMode, prevEffort, preferredOptions)
+        val ready = session ?: parsed
+        onEvent?.invoke(AcpEvent.Ready(ready, emptyList()))
+        ready
+      }
+    } finally {
+      sessionSwitchMutex.unlock()
+    }
   }
 
   private suspend fun applyInitialPreferences(
@@ -301,7 +313,7 @@ class AcpEngine {
       } finally {
         suppressingReplay = false
       }
-      if (loaded != null && loaded.optString("sessionId").isNotBlank()) {
+      if (loaded != null && loaded.optString("sessionId") == resumeSessionId) {
         return parseSession(loaded)
       }
     }
@@ -570,6 +582,11 @@ class AcpEngine {
 
   private fun handleNotification(method: String, params: JSONObject) {
     if (method != "session/update") return
+    val activeSessionId = session?.id ?: return
+    val notificationSessionId = params.optString("sessionId")
+    // ACP notifications are session-scoped. Drop missing, stale, or foreign
+    // IDs rather than allowing another conversation's chunks into this chat.
+    if (notificationSessionId.isBlank() || notificationSessionId != activeSessionId) return
     val update = params.optJSONObject("update") ?: return
     val emit = onEvent ?: return
     val kind = update.optString("sessionUpdate")
