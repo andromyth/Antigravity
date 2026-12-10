@@ -878,6 +878,24 @@ class AcpActivity : AppCompatActivity() {
     cwdValue.trimEnd('/') + "/" + relative
 
   private fun dispatchPrompt(text: String, attachments: List<ChatAttachment> = emptyList()) {
+    val cwdValue = AcpSessionStore.workspaceKey(cwd.text.toString())
+    if (!sameWorkspace(currentSession.cwd, cwdValue)) {
+      val sheet = AppSheet.show(
+        this,
+        "Workspace changed",
+        "This conversation is saved for ${currentSession.cwd}. Start a separate chat for $cwdValue? The existing conversation will remain saved."
+      )
+      if (sheet != null) {
+        sheet.pill("Start separate chat", AppSheet.PRIMARY) {
+          sheet.dismiss()
+          startNewChat { dispatchPrompt(text, attachments) }
+        }
+        sheet.pill("Cancel", AppSheet.QUIET)
+      } else {
+        Toast.makeText(this, "Start a new chat before sending to a different workspace.", Toast.LENGTH_LONG).show()
+      }
+      return
+    }
     autoFallbackAttempted = false
     val titleSeed = text.ifBlank { attachments.firstOrNull()?.name ?: "Attachment" }
     if (currentSession.items.none { it.kind == ChatItemKind.USER } && currentSession.title == "New chat") {
@@ -908,24 +926,6 @@ class AcpActivity : AppCompatActivity() {
       return
     }
 
-    val cwdValue = AcpSessionStore.workspaceKey(cwd.text.toString())
-    if (!sameWorkspace(currentSession.cwd, cwdValue)) {
-      val sheet = AppSheet.show(
-        this,
-        "Workspace changed",
-        "This conversation is saved for ${currentSession.cwd}. Start a separate chat for $cwdValue? The existing conversation will remain saved."
-      )
-      if (sheet != null) {
-        sheet.pill("Start separate chat", AppSheet.PRIMARY) {
-          sheet.dismiss()
-          startNewChat { dispatchPrompt(text, attachments) }
-        }
-        sheet.pill("Cancel", AppSheet.QUIET)
-      } else {
-        Toast.makeText(this, "Start a new chat before sending to a different workspace.", Toast.LENGTH_LONG).show()
-      }
-      return
-    }
     val useLocalDebian = local.isChecked
 
     working = true
