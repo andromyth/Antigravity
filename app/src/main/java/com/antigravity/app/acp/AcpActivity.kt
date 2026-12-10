@@ -972,45 +972,68 @@ class AcpActivity : AppCompatActivity() {
       Toast.makeText(this, "OpenRouter key/model missing — falling back to the agent", Toast.LENGTH_LONG).show()
       return
     }
+
+    // Capture both the source chat and its history before the request leaves
+    // the UI thread. Never read/write whichever chat happens to be selected
+    // when the network response eventually arrives.
+    val sourceSessionId = currentSession.id
+    val sourceWorkspace = currentSession.cwd
+    val history = currentSession.items
+      .filter { it.kind == ChatItemKind.USER || it.kind == ChatItemKind.AI }
+      .takeLast(20)
+      .map {
+        OpenRouterMessage(
+          if (it.kind == ChatItemKind.USER) "user" else "assistant",
+          it.text
+        )
+      }
+      .toMutableList()
+    if (history.isEmpty() || history.last().role != "user" || history.last().content != prompt) {
+      history.add(OpenRouterMessage("user", prompt))
+    }
+
     working = true
     syncTyping("OpenRouter thinking…")
     refreshUi()
     lifecycleScope.launch {
       val result = withContext(Dispatchers.IO) {
-        runCatching {
-          val history = currentSession.items
-            .filter { it.kind == ChatItemKind.USER || it.kind == ChatItemKind.AI }
-            .takeLast(20)
-            .map {
-              OpenRouterMessage(
-                if (it.kind == ChatItemKind.USER) "user" else "assistant",
-                it.text
-              )
+        runCatching { openRouterApi.chat(key, model, history) }
+      }
+      val isSourceActive = currentSession.id == sourceSessionId
+      val destination = if (isSourceActive) {
+        currentSession
+      } else {
+        AcpSessionStore.load(this@AcpActivity, sourceSessionId)
+      }
+      if (destination != null && sameWorkspace(destination.cwd, sourceWorkspace)) {
+        result.fold(
+          onSuccess = { answer ->
+            val item = ChatItem(kind = ChatItemKind.AI, text = answer, model = "OpenRouter · $model")
+            destination.items.add(item)
+            AcpSessionStore.save(this@AcpActivity, destination)
+            if (isSourceActive) addCompletedAiBubbleView(item)
+          },
+          onFailure = { err ->
+            val item = ChatItem(kind = ChatItemKind.AI, text = "[OpenRouter error] ${err.message}", model = "OpenRouter")
+            destination.items.add(item)
+            AcpSessionStore.save(this@AcpActivity, destination)
+            if (isSourceActive) {
+              addCompletedAiBubbleView(item)
+              appendLine("[openrouter error] ${err.message}")
             }
-            .toMutableList()
-          if (history.isEmpty() || history.last().role != "user" || history.last().content != prompt) {
-            history.add(OpenRouterMessage("user", prompt))
           }
-          openRouterApi.chat(key, model, history)
-        }
+        )
       }
-      working = false
-      result.onSuccess { answer ->
-        val item = ChatItem(kind = ChatItemKind.AI, text = answer, model = "OpenRouter · $model")
-        currentSession.items.add(item)
-        addCompletedAiBubbleView(item)
-        AcpSessionStore.save(this@AcpActivity, currentSession)
-      }.onFailure { err ->
-        val item = ChatItem(kind = ChatItemKind.AI, text = "[OpenRouter error] ${err.message}", model = "OpenRouter")
-        currentSession.items.add(item)
-        addCompletedAiBubbleView(item)
-        AcpSessionStore.save(this@AcpActivity, currentSession)
-        appendLine("[openrouter error] ${err.message}")
+
+      // A stale request may finish after the user has switched chats. It may
+      // update only its originating transcript, never the newly active chat.
+      if (isSourceActive) {
+        working = false
+        finalizeActiveTurn()
+        syncTyping()
+        refreshUi()
+        if (pinnedBottom) scrollToEnd(immediate = false)
       }
-      finalizeActiveTurn()
-      syncTyping()
-      refreshUi()
-      if (pinnedBottom) scrollToEnd(immediate = false)
     }
   }
 
