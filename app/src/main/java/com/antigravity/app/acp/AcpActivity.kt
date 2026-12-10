@@ -1487,11 +1487,16 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun startNewChat(afterReady: (() -> Unit)? = null) {
+    if (connecting || switchingSession) {
+      Toast.makeText(this, "Wait for the current connection or chat switch to finish.", Toast.LENGTH_LONG).show()
+      return
+    }
     if (working) stopCurrentRun()
     AcpSessionStore.save(this, currentSession)
 
     val activeCwd = AcpSessionStore.workspaceKey(cwd.text.toString())
     cwd.setText(activeCwd)
+    if (connected) switchingSession = true
     currentSession = StoredAcpSession(
       cwd = activeCwd,
       model = selectedModelId,
@@ -1507,7 +1512,6 @@ class AcpActivity : AppCompatActivity() {
     AcpSessionStore.save(this, currentSession)
 
     if (connected) {
-      switchingSession = true
       val localSessionId = currentSession.id
       val preferredOptions = currentSession.extraOptions.toMap()
       lifecycleScope.launch {
@@ -1545,6 +1549,10 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun switchToStoredSession(target: StoredAcpSession) {
+    if (connecting || switchingSession) {
+      Toast.makeText(this, "Wait for the current connection or chat switch to finish.", Toast.LENGTH_LONG).show()
+      return
+    }
     val activeCwd = AcpSessionStore.workspaceKey(cwd.text.toString())
     if (!sameWorkspace(target.cwd, activeCwd)) {
       Toast.makeText(this, "That chat belongs to another workspace. Open its project first.", Toast.LENGTH_LONG).show()
@@ -1554,6 +1562,7 @@ class AcpActivity : AppCompatActivity() {
     AcpSessionStore.save(this, currentSession)
 
     val reloaded = AcpSessionStore.load(this, target.id) ?: target
+    if (connected) switchingSession = true
     currentSession = reloaded
     selectedModelId = reloaded.model ?: selectedModelId
     selectedModeId = reloaded.mode ?: selectedModeId
@@ -1570,7 +1579,6 @@ class AcpActivity : AppCompatActivity() {
     renderStoredSession()
 
     if (connected) {
-      switchingSession = true
       val localSessionId = reloaded.id
       val resumeForTarget = reloaded.acpSessionId?.takeIf { reloaded.engine == engineValue() }
       lifecycleScope.launch {
@@ -2349,7 +2357,11 @@ class AcpActivity : AppCompatActivity() {
             suppressReplayOnLoad = effectiveResume != null && connectionHasTranscript
           ),
           lifecycleScope,
-          { event -> runOnUiThread { render(event) } },
+          { event ->
+            runOnUiThread {
+              if (!switchingSession || event is AcpEvent.Ready) render(event)
+            }
+          },
           { params -> askPermission(params) }
         )
         // A user may switch chats while the transport is connecting. Do not
