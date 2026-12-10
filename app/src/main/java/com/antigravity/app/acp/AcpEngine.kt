@@ -4,7 +4,6 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -220,21 +219,26 @@ class AcpEngine {
     preferredEffort: String? = null,
     preferredOptions: Map<String, String> = emptyMap(),
     suppressReplayOnLoad: Boolean = false
-  ): AcpSession = sessionSwitchMutex.withLock {
-    withContext(Dispatchers.IO) {
-      val c = client ?: throw AcpException(-32000, "Not connected")
-      val prevModel = preferredModel ?: session?.currentModel
-      val prevMode = preferredMode ?: session?.currentMode
-      val prevEffort = preferredEffort ?: session?.effortOption?.current?.ifBlank { null }
-      // Stop attributing late notifications from the old agent session while
-      // the replacement session is being loaded or created.
-      session = null
-      val parsed = openOrResumeSession(c, cwd, resumeSessionId, suppressReplayOnLoad)
-      session = parsed
-      applyInitialPreferences(prevModel, prevMode, prevEffort, preferredOptions)
-      val ready = session ?: parsed
-      onEvent?.invoke(AcpEvent.Ready(ready, emptyList()))
-      ready
+  ): AcpSession {
+    sessionSwitchMutex.lock()
+    try {
+      return withContext(Dispatchers.IO) {
+        val c = client ?: throw AcpException(-32000, "Not connected")
+        val prevModel = preferredModel ?: session?.currentModel
+        val prevMode = preferredMode ?: session?.currentMode
+        val prevEffort = preferredEffort ?: session?.effortOption?.current?.ifBlank { null }
+        // Stop attributing late notifications from the old agent session while
+        // the replacement session is being loaded or created.
+        session = null
+        val parsed = openOrResumeSession(c, cwd, resumeSessionId, suppressReplayOnLoad)
+        session = parsed
+        applyInitialPreferences(prevModel, prevMode, prevEffort, preferredOptions)
+        val ready = session ?: parsed
+        onEvent?.invoke(AcpEvent.Ready(ready, emptyList()))
+        ready
+      }
+    } finally {
+      sessionSwitchMutex.unlock()
     }
   }
 
