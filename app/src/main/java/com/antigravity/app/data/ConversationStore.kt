@@ -39,13 +39,17 @@ class ConversationStore {
 
   suspend fun addMessage(conversationId: Long, role: String, content: String) {
     synchronized(lock) {
-      messages.getOrPut(conversationId) { mutableListOf() }.add(Message(role, content))
+      if (conversationId in conversations) {
+        messages.getOrPut(conversationId) { mutableListOf() }.add(Message(role, content))
+      }
     }
   }
 
   suspend fun addStep(conversationId: Long, index: Int, stepType: String?, state: String, text: String?) {
     synchronized(lock) {
-      steps.getOrPut(conversationId) { mutableListOf() }.add(Step(index, stepType, state, text))
+      if (conversationId in conversations) {
+        steps.getOrPut(conversationId) { mutableListOf() }.add(Step(index, stepType, state, text))
+      }
     }
   }
 
