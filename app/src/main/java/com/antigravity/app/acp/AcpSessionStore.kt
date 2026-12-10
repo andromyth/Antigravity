@@ -34,6 +34,7 @@ data class StoredAcpSession(
   var mode: String? = null,
   var effort: String? = null,
   val extraOptions: MutableMap<String, String> = mutableMapOf(),
+  var engine: String? = null,
   var usedTokens: Long? = null,
   var contextSize: Long? = null,
   var updatedAt: Long = System.currentTimeMillis(),
@@ -41,6 +42,32 @@ data class StoredAcpSession(
 )
 
 object AcpSessionStore {
+  /**
+   * Stable lexical identity for a workspace path. Do not resolve against the
+   * Android host filesystem: /root/project paths belong to the Debian guest.
+   */
+  fun workspaceKey(path: String): String {
+    val raw = path.trim().replace('\\', '/')
+    if (raw.isEmpty()) return ""
+    val absolute = raw.startsWith("/")
+    val parts = mutableListOf<String>()
+    for (part in raw.split('/')) {
+      when (part) {
+        "", "." -> Unit
+        ".." -> {
+          if (parts.isNotEmpty() && parts.last() != "..") {
+            parts.removeAt(parts.lastIndex)
+          } else if (!absolute) {
+            parts.add("..")
+          }
+        }
+        else -> parts.add(part)
+      }
+    }
+    val joined = parts.joinToString("/")
+    return if (absolute) "/$joined".ifBlank { "/" } else joined.ifBlank { "." }
+  }
+
   private fun dir(context: Context): File =
     File(context.filesDir, "acp_sessions").apply { mkdirs() }
 
@@ -54,7 +81,7 @@ object AcpSessionStore {
     val out = mutableListOf<StoredAcpSession>()
     for (f in files) {
       val s = runCatching { parseSession(JSONObject(f.readText())) }.getOrNull() ?: continue
-      if (cwdFilter == null || s.cwd == cwdFilter) {
+      if (cwdFilter == null || workspaceKey(s.cwd) == workspaceKey(cwdFilter)) {
         out.add(s)
       }
     }
@@ -72,6 +99,7 @@ object AcpSessionStore {
 
   @Synchronized
   fun save(context: Context, session: StoredAcpSession) {
+    session.cwd = workspaceKey(session.cwd)
     session.updatedAt = System.currentTimeMillis()
     val obj = toJson(session)
     val f = fileFor(context, session.id)
@@ -170,6 +198,7 @@ object AcpSessionStore {
       s.model?.let { put("model", it) }
       s.mode?.let { put("mode", it) }
       s.effort?.let { put("effort", it) }
+      s.engine?.let { put("engine", it) }
       if (s.extraOptions.isNotEmpty()) {
         put("extraOptions", JSONObject(s.extraOptions as Map<*, *>))
       }
@@ -219,11 +248,12 @@ object AcpSessionStore {
       id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
       acpSessionId = obj.optString("acpSessionId").ifBlank { null },
       title = obj.optString("title").ifBlank { "New chat" },
-      cwd = obj.optString("cwd"),
+      cwd = workspaceKey(obj.optString("cwd")),
       model = obj.optString("model").ifBlank { null },
       mode = obj.optString("mode").ifBlank { null },
       effort = obj.optString("effort").ifBlank { null },
       extraOptions = extraOptions,
+      engine = obj.optString("engine").ifBlank { null },
       usedTokens = if (obj.has("usedTokens") && !obj.isNull("usedTokens")) obj.optLong("usedTokens") else null,
       contextSize = if (obj.has("contextSize") && !obj.isNull("contextSize")) obj.optLong("contextSize") else null,
       updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
