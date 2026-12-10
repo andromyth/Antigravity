@@ -84,7 +84,10 @@ class HomeActivity : AppCompatActivity() {
 
     addSection("Engines")
     deck.addView(card("Agent chat (ACP)", "official Antigravity CLI · tools · plans · permissions", getColor(R.color.primary)) {
-      startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java))
+      startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java)
+        .putExtra("cwd", "/root/project")
+        .putExtra("local_debian", true)
+        .putExtra("new_chat", true))
     })
     deck.addView(card("Cloud engine", "managed Gemini agent · artifacts", getColor(R.color.primary)) {
       startActivity(Intent(this, MainActivity::class.java))
@@ -191,7 +194,8 @@ class HomeActivity : AppCompatActivity() {
       ProjectsStore.isTermuxPath(p.path)
     startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java)
       .putExtra("cwd", path)
-      .putExtra("local_debian", localWorkspace))
+      .putExtra("local_debian", localWorkspace)
+      .putExtra("new_chat", true))
   }
 
   private fun newProjectDialog() {
@@ -318,7 +322,8 @@ class HomeActivity : AppCompatActivity() {
         buildDeck()
         startActivity(Intent(this@HomeActivity, com.antigravity.app.acp.AcpActivity::class.java)
           .putExtra("cwd", project.path)
-          .putExtra("local_debian", true))
+          .putExtra("local_debian", true)
+          .putExtra("new_chat", true))
       } else {
         AlertDialog.Builder(this@HomeActivity)
           .setTitle("Clone failed")
