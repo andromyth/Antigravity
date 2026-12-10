@@ -85,7 +85,7 @@ class HomeActivity : AppCompatActivity() {
     addSection("Engines")
     deck.addView(card("Agent chat (ACP)", "official Antigravity CLI · tools · plans · permissions", getColor(R.color.primary)) {
       startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java)
-        .putExtra("cwd", "/root/project")
+        .putExtra("cwd", "/root/project/__agent_chat__")
         .putExtra("local_debian", true)
         .putExtra("new_chat", true))
     })
