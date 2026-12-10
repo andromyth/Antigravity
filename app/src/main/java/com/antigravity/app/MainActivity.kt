@@ -341,6 +341,7 @@ class MainActivity : AppCompatActivity() {
       conversationId = id
       interactionId = null
       environmentId = null
+      working = false
       tvHeaderTitle.text = "Cloud Agent"
       clearTranscriptViews()
       store.updateConversation(id, status = "idle")
@@ -390,6 +391,7 @@ class MainActivity : AppCompatActivity() {
       conversationId = id
       interactionId = conv.interactionId
       environmentId = conv.environmentId
+      working = conv.status == "running"
       tvHeaderTitle.text = conv.title
       clearTranscriptViews()
       if (msgs.isNotEmpty()) {
@@ -873,14 +875,26 @@ class MainActivity : AppCompatActivity() {
     addUserMessageBubble(text, attachments)
 
     lifecycleScope.launch {
-      if (conversationId == null) {
+      // Resolve and pin the destination conversation before the first
+      // suspension. Stream callbacks must never use the mutable active ID.
+      var sourceConversationId = conversationId
+      if (sourceConversationId == null) {
         val seed = text.ifBlank { attachments.firstOrNull()?.name ?: "New conversation" }
         val title = seed.trim().replace(Regex("\\s+"), " ").take(40)
         val id = store.create(title)
         conversationIds.add(0, id)
+        sourceConversationId = id
         conversationId = id
+        interactionId = null
+        environmentId = null
         tvHeaderTitle.text = title
       }
+      val sourceId = sourceConversationId ?: return@launch
+      val sourceConversation = store.get(sourceId)
+      val sourceInteractionId = sourceConversation?.interactionId
+      val sourceEnvironmentId = sourceConversation?.environmentId ?: "remote"
+      val stepTypesByIndex = mutableMapOf<Int, String>()
+
       val storedText = buildString {
         append(text)
         if (attachments.isNotEmpty()) {
@@ -888,19 +902,23 @@ class MainActivity : AppCompatActivity() {
           append(attachments.joinToString("\n") { "📎 ${it.name} (${Attachments.humanSize(it.size)})" })
         }
       }
-      store.addMessage(conversationId!!, "user", storedText)
-      store.updateConversation(conversationId!!, status = "running")
+      store.addMessage(sourceId, "user", storedText)
+      store.updateConversation(sourceId, status = "running")
       val parts = withContext(Dispatchers.IO) { buildInputParts(text, attachments) }
-      val req = CreateRequest(input = parts, environment = environmentId ?: "remote", previousInteractionId = interactionId, stream = true)
+      val req = CreateRequest(
+        input = parts,
+        environment = sourceEnvironmentId,
+        previousInteractionId = sourceInteractionId,
+        stream = true
+      )
       var assistant = ""
-      stepTypesByIndex.clear()
 
       try {
         api.streamInteraction(req) { event ->
           when (event) {
             is InteractionEvent.Created -> {
-              interactionId = event.id
-              store.updateConversation(conversationId!!, interactionId = event.id)
+              store.updateConversation(sourceId, interactionId = event.id)
+              if (conversationId == sourceId) interactionId = event.id
             }
             is InteractionEvent.StepStart -> {
               val st = event.stepType?.lowercase(Locale.ROOT).orEmpty()
@@ -912,53 +930,82 @@ class MainActivity : AppCompatActivity() {
               val st = stepTypesByIndex[event.index].orEmpty()
               val isThought = dt.contains("thought") || dt.contains("reason") || st.contains("thought") || st.contains("reason")
               if (isThought) {
-                runOnUiThread { appendThoughtText(t) }
+                runOnUiThread {
+                  if (conversationId == sourceId) appendThoughtText(t)
+                }
               } else {
                 assistant += t
-                runOnUiThread { appendAiText(t) }
+                runOnUiThread {
+                  if (conversationId == sourceId) appendAiText(t)
+                }
               }
             }
             is InteractionEvent.StepStop -> {
               val st = stepTypesByIndex[event.index].orEmpty()
               if (st.contains("thought") || st.contains("reason")) {
-                runOnUiThread { finalizeThoughtBox() }
+                runOnUiThread {
+                  if (conversationId == sourceId) finalizeThoughtBox()
+                }
               }
             }
             is InteractionEvent.Completed -> {
-              environmentId = event.environmentId
-              store.updateConversation(conversationId!!, environmentId = event.environmentId, status = event.status)
-              if (assistant.isNotEmpty()) store.addMessage(conversationId!!, "assistant", assistant)
-              else event.outputText?.let {
-                store.addMessage(conversationId!!, "assistant", it)
-                runOnUiThread { appendAiText(it) }
+              store.updateConversation(sourceId, environmentId = event.environmentId, status = event.status)
+              if (conversationId == sourceId) environmentId = event.environmentId
+              if (assistant.isNotEmpty()) {
+                store.addMessage(sourceId, "assistant", assistant)
+              } else {
+                event.outputText?.let {
+                  store.addMessage(sourceId, "assistant", it)
+                  runOnUiThread {
+                    if (conversationId == sourceId) appendAiText(it)
+                  }
+                }
               }
               runOnUiThread {
-                finalizeThoughtBox()
-                finalizeAiBubble()
+                if (conversationId == sourceId) {
+                  finalizeThoughtBox()
+                  finalizeAiBubble()
+                }
               }
             }
             is InteractionEvent.Error -> {
+              store.updateConversation(sourceId, status = "error")
+              store.addMessage(sourceId, "assistant", "[error] ${event.message}")
               runOnUiThread {
-                finalizeThoughtBox()
-                appendAiText("\n[error] ${event.message}\n")
-                finalizeAiBubble()
+                if (conversationId == sourceId) {
+                  finalizeThoughtBox()
+                  appendAiText("\n[error] ${event.message}\n")
+                  finalizeAiBubble()
+                }
               }
             }
             else -> Unit
           }
         }
       } catch (e: Exception) {
+        store.updateConversation(sourceId, status = "error")
+        store.addMessage(sourceId, "assistant", "[error] ${e.message}")
         runOnUiThread {
-          finalizeThoughtBox()
-          appendAiText("\n[error] ${e.message}\n")
-          finalizeAiBubble()
+          if (conversationId == sourceId) {
+            finalizeThoughtBox()
+            appendAiText("\n[error] ${e.message}\n")
+            finalizeAiBubble()
+          }
         }
       }
-      working = false
-      runOnUiThread {
-        finalizeThoughtBox()
-        finalizeAiBubble()
-        refreshUi()
+
+      if (store.get(sourceId)?.status == "running") {
+        store.updateConversation(sourceId, status = "idle")
+      }
+      if (conversationId == sourceId) {
+        working = false
+        runOnUiThread {
+          if (conversationId == sourceId) {
+            finalizeThoughtBox()
+            finalizeAiBubble()
+            refreshUi()
+          }
+        }
       }
     }
   }
