@@ -890,8 +890,16 @@ class AcpActivity : AppCompatActivity() {
           sheet.dismiss()
           startNewChat { dispatchPrompt(text, attachments) }
         }
-        sheet.pill("Cancel", AppSheet.QUIET)
+        sheet.pill("Cancel", AppSheet.QUIET) {
+          sheet.dismiss()
+          input.setText(text)
+          pendingAttachments.addAll(attachments)
+          renderAttachTray()
+        }
       } else {
+        input.setText(text)
+        pendingAttachments.addAll(attachments)
+        renderAttachTray()
         Toast.makeText(this, "Start a new chat before sending to a different workspace.", Toast.LENGTH_LONG).show()
       }
       return
