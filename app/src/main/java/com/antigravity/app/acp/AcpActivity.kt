@@ -177,7 +177,7 @@ class AcpActivity : AppCompatActivity() {
 
     bindViews()
     initConnectionFields()
-    initSession()
+    initSession(savedInstanceState)
     setupScrollAndTyping()
     setupComposerAndHeader()
     setupGitRepoFeatures()
@@ -300,24 +300,30 @@ class AcpActivity : AppCompatActivity() {
     btnSetup.setOnClickListener { showSetup(null) }
   }
 
-  private fun initSession() {
+  private fun initSession(savedInstanceState: Bundle?) {
     openRouterMode = prefs.getBoolean("openrouter_mode", false)
     openRouterModel = prefs.getString("openrouter_model", null)
     val activeCwd = AcpSessionStore.workspaceKey(cwd.text.toString())
     cwd.setText(activeCwd)
-    val requestedId = intent.getStringExtra("session_id")
-    val loaded = if (!requestedId.isNullOrBlank()) {
-      val candidate = AcpSessionStore.load(this, requestedId)
-      candidate?.takeIf { sameWorkspace(it.cwd, activeCwd) } ?: run {
-        if (candidate != null) {
-          Toast.makeText(this, "That chat belongs to another workspace. A fresh chat was opened.", Toast.LENGTH_LONG).show()
+    val savedSessionId = savedInstanceState?.getString("active_acp_session_id")
+    val requestedId = savedSessionId ?: intent.getStringExtra("session_id")
+    val forceNewChat = intent.getBooleanExtra("new_chat", false) &&
+      savedSessionId.isNullOrBlank() && intent.getStringExtra("session_id").isNullOrBlank()
+    val loaded = when {
+      forceNewChat -> null
+      !requestedId.isNullOrBlank() -> {
+        val candidate = AcpSessionStore.load(this, requestedId)
+        candidate?.takeIf { sameWorkspace(it.cwd, activeCwd) } ?: run {
+          if (candidate != null) {
+            Toast.makeText(this, "That chat belongs to another workspace. A fresh chat was opened.", Toast.LENGTH_LONG).show()
+          }
+          null
         }
-        null
       }
-    } else {
-      AcpSessionStore.latestForCwd(this, activeCwd)
+      else -> AcpSessionStore.latestForCwd(this, activeCwd)
     }
     currentSession = loaded ?: StoredAcpSession(cwd = activeCwd, engine = engineValue())
+    if (forceNewChat) AcpSessionStore.save(this, currentSession)
     selectedModelId = currentSession.model
     selectedModeId = currentSession.mode
     selectedEffortId = currentSession.effort
@@ -1027,6 +1033,13 @@ class AcpActivity : AppCompatActivity() {
       AcpSessionStore.save(this, currentSession)
     }
     super.onPause()
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    if (::currentSession.isInitialized) {
+      outState.putString("active_acp_session_id", currentSession.id)
+    }
+    super.onSaveInstanceState(outState)
   }
 
   override fun onResume() {
