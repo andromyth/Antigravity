@@ -202,7 +202,10 @@ class MainActivity : AppCompatActivity() {
     btnApiKey.setOnClickListener { promptForApiKey() }
     btnOpenRouter.setOnClickListener { promptForOpenRouterApiKey() }
     btnAcp.setOnClickListener {
-      startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java))
+      startActivity(Intent(this, com.antigravity.app.acp.AcpActivity::class.java)
+        .putExtra("cwd", "/root/project/__agent_chat__")
+        .putExtra("local_debian", true)
+        .putExtra("new_chat", true))
     }
     btnGithub.setOnClickListener {
       startActivity(Intent(this, com.antigravity.app.github.GithubActivity::class.java))
