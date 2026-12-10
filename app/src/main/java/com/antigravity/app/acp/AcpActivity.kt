@@ -141,6 +141,7 @@ class AcpActivity : AppCompatActivity() {
 
   private var connected = false
   private var connecting = false
+  private var switchingSession = false
   private var working = false
   private var sandboxRecoveryAttempted = false
   private var pinnedBottom = true
@@ -884,6 +885,13 @@ class AcpActivity : AppCompatActivity() {
     cwdValue.trimEnd('/') + "/" + relative
 
   private fun dispatchPrompt(text: String, attachments: List<ChatAttachment> = emptyList()) {
+    if (switchingSession) {
+      input.setText(text)
+      pendingAttachments.addAll(attachments)
+      renderAttachTray()
+      Toast.makeText(this, "Chat is switching. Your prompt was kept; send it again when ready.", Toast.LENGTH_LONG).show()
+      return
+    }
     val cwdValue = AcpSessionStore.workspaceKey(cwd.text.toString())
     if (!sameWorkspace(currentSession.cwd, cwdValue)) {
       val sheet = AppSheet.show(
@@ -1499,6 +1507,7 @@ class AcpActivity : AppCompatActivity() {
     AcpSessionStore.save(this, currentSession)
 
     if (connected) {
+      switchingSession = true
       val localSessionId = currentSession.id
       val preferredOptions = currentSession.extraOptions.toMap()
       lifecycleScope.launch {
@@ -1514,18 +1523,23 @@ class AcpActivity : AppCompatActivity() {
           )
         }.onSuccess { session ->
           if (currentSession.id != localSessionId || !sameWorkspace(currentSession.cwd, activeCwd)) return@onSuccess
+          switchingSession = false
           currentSession.acpSessionId = session.id
           currentSession.engine = engineValue()
           AcpSessionStore.save(this@AcpActivity, currentSession)
           refreshUi()
           afterReady?.invoke()
         }.onFailure { error ->
+          if (currentSession.id != localSessionId) return@onFailure
+          switchingSession = false
+          connected = false
           appendLine("[error] Could not start a separate chat: ${error.message}")
           connectionPanel.visibility = View.VISIBLE
           refreshUi()
         }
       }
     } else {
+      switchingSession = false
       afterReady?.invoke()
     }
   }
@@ -1556,6 +1570,7 @@ class AcpActivity : AppCompatActivity() {
     renderStoredSession()
 
     if (connected) {
+      switchingSession = true
       val localSessionId = reloaded.id
       val resumeForTarget = reloaded.acpSessionId?.takeIf { reloaded.engine == engineValue() }
       lifecycleScope.launch {
@@ -1571,6 +1586,7 @@ class AcpActivity : AppCompatActivity() {
           )
         }.onSuccess { session ->
           if (currentSession.id != localSessionId || !sameWorkspace(currentSession.cwd, activeCwd)) return@onSuccess
+          switchingSession = false
           if (session.id == resumeForTarget) {
             needsContextSeed = false
           }
@@ -1579,11 +1595,16 @@ class AcpActivity : AppCompatActivity() {
           AcpSessionStore.save(this@AcpActivity, currentSession)
           refreshUi()
         }.onFailure { error ->
+          if (currentSession.id != localSessionId) return@onFailure
+          switchingSession = false
+          connected = false
           appendLine("[error] Could not restore this chat: ${error.message}")
           connectionPanel.visibility = View.VISIBLE
           refreshUi()
         }
       }
+    } else {
+      switchingSession = false
     }
   }
 
@@ -2382,6 +2403,7 @@ class AcpActivity : AppCompatActivity() {
     engine.close()
     connected = false
     connecting = false
+    switchingSession = false
     working = false
     finalizeActiveTurn()
     syncTyping()
