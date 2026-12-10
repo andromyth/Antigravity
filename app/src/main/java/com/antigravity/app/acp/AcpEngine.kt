@@ -222,6 +222,9 @@ class AcpEngine {
     val prevModel = preferredModel ?: session?.currentModel
     val prevMode = preferredMode ?: session?.currentMode
     val prevEffort = preferredEffort ?: session?.effortOption?.current?.ifBlank { null }
+    // Stop attributing late notifications from the old agent session while
+    // the replacement session is being loaded or created.
+    session = null
     val parsed = openOrResumeSession(c, cwd, resumeSessionId, suppressReplayOnLoad)
     session = parsed
     applyInitialPreferences(prevModel, prevMode, prevEffort, preferredOptions)
@@ -301,7 +304,7 @@ class AcpEngine {
       } finally {
         suppressingReplay = false
       }
-      if (loaded != null && loaded.optString("sessionId").isNotBlank()) {
+      if (loaded != null && loaded.optString("sessionId") == resumeSessionId) {
         return parseSession(loaded)
       }
     }
@@ -570,6 +573,11 @@ class AcpEngine {
 
   private fun handleNotification(method: String, params: JSONObject) {
     if (method != "session/update") return
+    val activeSessionId = session?.id ?: return
+    val notificationSessionId = params.optString("sessionId")
+    // ACP notifications are session-scoped. Drop missing, stale, or foreign
+    // IDs rather than allowing another conversation's chunks into this chat.
+    if (notificationSessionId.isBlank() || notificationSessionId != activeSessionId) return
     val update = params.optJSONObject("update") ?: return
     val emit = onEvent ?: return
     val kind = update.optString("sessionUpdate")
