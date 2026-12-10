@@ -872,6 +872,7 @@ class MainActivity : AppCompatActivity() {
       promptForApiKey("Add a Gemini API key to run tasks.")
       return
     }
+    val activeConversationAtSend = conversationId
     working = true
     pinnedBottom = true
     refreshUi()
@@ -880,17 +881,19 @@ class MainActivity : AppCompatActivity() {
     lifecycleScope.launch {
       // Resolve and pin the destination conversation before the first
       // suspension. Stream callbacks must never use the mutable active ID.
-      var sourceConversationId = conversationId
+      var sourceConversationId = activeConversationAtSend
       if (sourceConversationId == null) {
         val seed = text.ifBlank { attachments.firstOrNull()?.name ?: "New conversation" }
         val title = seed.trim().replace(Regex("\\s+"), " ").take(40)
         val id = store.create(title)
         conversationIds.add(0, id)
         sourceConversationId = id
-        conversationId = id
-        interactionId = null
-        environmentId = null
-        tvHeaderTitle.text = title
+        if (conversationId == null) {
+          conversationId = id
+          interactionId = null
+          environmentId = null
+          tvHeaderTitle.text = title
+        }
       }
       val sourceId = sourceConversationId ?: return@launch
       val sourceConversation = store.get(sourceId)
