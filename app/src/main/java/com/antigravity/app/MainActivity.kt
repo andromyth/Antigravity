@@ -96,9 +96,9 @@ class MainActivity : AppCompatActivity() {
   private val stepTypesByIndex = mutableMapOf<Int, String>()
 
   private val conversationIds = mutableListOf<Long>()
-  private var conversationId: Long? = null
-  private var interactionId: String? = null
-  private var environmentId: String? = null
+  @Volatile private var conversationId: Long? = null
+  @Volatile private var interactionId: String? = null
+  @Volatile private var environmentId: String? = null
   private var working = false
   private var pinnedBottom = true
   private var progScroll = false
