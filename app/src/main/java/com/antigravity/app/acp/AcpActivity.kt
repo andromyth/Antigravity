@@ -2269,7 +2269,9 @@ class AcpActivity : AppCompatActivity() {
     appendLine(if (local.isChecked) "Connecting to local Debian agent ($cwdValue)" else "Connecting to $hostValue:$portValue ($cwdValue)")
 
     val connectingConversationId = currentSession.id
+    val connectingWorkspace = AcpSessionStore.workspaceKey(cwdValue)
     val connectionOptions = currentSession.extraOptions.toMap()
+    val connectionHasTranscript = currentSession.items.isNotEmpty()
     lifecycleScope.launch {
       try {
         val session = engine.connect(
@@ -2287,7 +2289,7 @@ class AcpActivity : AppCompatActivity() {
             localDebian = useLocalDebian,
             engine = engineName,
             resumeSessionId = effectiveResume,
-            suppressReplayOnLoad = effectiveResume != null && currentSession.items.isNotEmpty()
+            suppressReplayOnLoad = effectiveResume != null && connectionHasTranscript
           ),
           lifecycleScope,
           { event -> runOnUiThread { render(event) } },
@@ -2296,7 +2298,8 @@ class AcpActivity : AppCompatActivity() {
         // A user may switch chats while the transport is connecting. Do not
         // attach the new remote session to a different local conversation.
         if (currentSession.id != connectingConversationId ||
-          !sameWorkspace(currentSession.cwd, cwdValue)
+          !sameWorkspace(currentSession.cwd, connectingWorkspace) ||
+          !sameWorkspace(cwd.text.toString(), connectingWorkspace)
         ) {
           engine.close()
           connected = false
