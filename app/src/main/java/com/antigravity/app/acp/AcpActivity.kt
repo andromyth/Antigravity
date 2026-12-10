@@ -2268,6 +2268,8 @@ class AcpActivity : AppCompatActivity() {
     btnConnect.isEnabled = false
     appendLine(if (local.isChecked) "Connecting to local Debian agent ($cwdValue)" else "Connecting to $hostValue:$portValue ($cwdValue)")
 
+    val connectingConversationId = currentSession.id
+    val connectionOptions = currentSession.extraOptions.toMap()
     lifecycleScope.launch {
       try {
         val session = engine.connect(
@@ -2281,7 +2283,7 @@ class AcpActivity : AppCompatActivity() {
             model = modelForEngine,
             mode = selectedModeId?.takeUnless { it == "auto" } ?: "accept-edits",
             effort = selectedEffortId,
-            extraOptions = currentSession.extraOptions.toMap(),
+            extraOptions = connectionOptions,
             localDebian = useLocalDebian,
             engine = engineName,
             resumeSessionId = effectiveResume,
@@ -2291,6 +2293,19 @@ class AcpActivity : AppCompatActivity() {
           { event -> runOnUiThread { render(event) } },
           { params -> askPermission(params) }
         )
+        // A user may switch chats while the transport is connecting. Do not
+        // attach the new remote session to a different local conversation.
+        if (currentSession.id != connectingConversationId ||
+          !sameWorkspace(currentSession.cwd, cwdValue)
+        ) {
+          engine.close()
+          connected = false
+          connecting = false
+          connectionPanel.visibility = View.VISIBLE
+          appendLine("[guard] Chat changed during connection. Reconnect to bind the agent to the selected chat.")
+          refreshUi()
+          return@launch
+        }
         connected = true
         connecting = false
         connectionPanel.visibility = View.GONE
