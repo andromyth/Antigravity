@@ -186,8 +186,14 @@ class AcpActivity : AppCompatActivity() {
     refreshGitInfo()
     refreshUi()
 
-    // Auto-connect smoothly when opening a local Debian workspace that is already ready
-    if (local.isChecked && Debian.probeOk(this) && Debian.agyReady(this)) {
+    // Auto-connect only when the selected engine is ready. Requiring agy
+    // here prevented an already-installed OpenCode engine from auto-starting.
+    val selectedEngineReady = if (engineValue() == "opencode") {
+      Debian.opencodeReady(this)
+    } else {
+      Debian.agyReady(this)
+    }
+    if (local.isChecked && Debian.probeOk(this) && selectedEngineReady) {
       connectionPanel.visibility = View.GONE
       connect(resumeId = currentSession.acpSessionId)
     }
