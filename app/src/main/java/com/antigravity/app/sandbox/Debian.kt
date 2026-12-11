@@ -731,6 +731,14 @@ object Debian {
     }
     e["DEBIAN_FRONTEND"] = "noninteractive"
     e["HOME"] = "/root"
+    // Pin OpenCode's XDG locations to the same guest paths used by
+    // writeOpencodeConfig(). Do not inherit Android/Termux XDG overrides:
+    // they can redirect auth.json and opencode.json away from the files
+    // the app just wrote.
+    e["XDG_DATA_HOME"] = "/root/.local/share"
+    e["XDG_CONFIG_HOME"] = "/root/.config"
+    e["XDG_CACHE_HOME"] = "/root/.cache"
+    e["XDG_STATE_HOME"] = "/root/.local/state"
     e["USER"] = "root"
     e["LOGNAME"] = "root"
     e["PWD"] = "/root"
