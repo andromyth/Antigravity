@@ -266,7 +266,7 @@ class DebianActivity : AppCompatActivity() {
     lifecycleScope.launch {
       val process = try {
         withContext(Dispatchers.IO) {
-          val pb = Debian.guestProcess(this@DebianActivity, "exec /usr/local/bin/agy acp --login")
+          val pb = Debian.agyProcess(this@DebianActivity, "exec /usr/local/bin/agy acp --login")
           pb.environment().remove("DISPLAY")
           pb.start()
         }
