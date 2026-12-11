@@ -2440,14 +2440,18 @@ class AcpActivity : AppCompatActivity() {
 
   private fun switchModelConfirmed(choice: AcpChoice) {
     if (engineValue() == "opencode" && local.isChecked && choice.value.startsWith("openrouter/")) {
-      selectedModelId = choice.value
-      currentSession.model = choice.value
-      AcpSessionStore.save(this, currentSession)
       val key = authRepo.getOpenRouterApiKey().orEmpty()
+      if (key.isBlank()) {
+        Toast.makeText(this, "OpenRouter API key is missing", Toast.LENGTH_LONG).show()
+        return
+      }
       if (!Debian.writeOpencodeConfig(this, key, choice.value.removePrefix("openrouter/"))) {
         Toast.makeText(this, "Could not save the OpenCode model configuration", Toast.LENGTH_LONG).show()
         return
       }
+      selectedModelId = choice.value
+      currentSession.model = choice.value
+      AcpSessionStore.save(this, currentSession)
       if (connected) disconnect()
       connect(resumeId = null)
       return
