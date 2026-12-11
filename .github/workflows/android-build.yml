@@ -80,8 +80,8 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7.9
-          name: Antigravity v1.7.9
+          tag_name: v1.8.0
+          name: Antigravity v1.8.0
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: app/build/outputs/apk/release/app-release.apk
