@@ -693,6 +693,18 @@ object Debian {
     return a
   }
 
+  /**
+   * Use Antigravity's remote/headless OAuth mode for both login and ACP.
+   * Keeping these markers identical makes the CLI use the same non-keyring
+   * credential store in the PRoot guest for sign-in and later chat sessions.
+   */
+  fun agyProcess(c: Context, command: String): ProcessBuilder {
+    val pb = guestProcess(c, command)
+    val env = pb.environment()
+    env["SSH_CONNECTION"] = "127.0.0.1 22 127.0.0.1 22"
+    env["SSH_CLIENT"] = "127.0.0.1 22 22"
+    return pb
+  }
   fun guestProcess(c: Context, command: String): ProcessBuilder {
     ensureDirs(c)
     ensureAgySettings(c)

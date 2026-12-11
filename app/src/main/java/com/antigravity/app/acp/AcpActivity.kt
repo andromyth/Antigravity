@@ -149,6 +149,7 @@ class AcpActivity : AppCompatActivity() {
   private var lastScrollY = 0
 
   private var modelChoices: List<AcpChoice> = emptyList()
+  private var openCodeCatalogChoices: List<AcpChoice> = emptyList()
   private var autoFallbackAttempted = false
   private var openRouterMode = false
   private var openRouterModel: String? = null
@@ -1737,7 +1738,12 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun buildModelChoices(): List<AcpChoice> {
-    if (engineValue() == "opencode") return modelChoices
+    if (engineValue() == "opencode") {
+      val base = modelChoices.toMutableList()
+      val known = base.map { it.value }.toSet()
+      base.addAll(openCodeCatalogChoices.filterNot { it.value in known })
+      return base
+    }
     val base = modelChoices.toMutableList()
     val openRouter = openRouterFallbackChoices()
     val known = base.map { it.value }.toSet()
@@ -2389,6 +2395,15 @@ class AcpActivity : AppCompatActivity() {
         currentSession.engine = engineName
         prefs.edit().putString("acp_session_engine", engineName).apply()
         populateOptions(session)
+        if (engineName == "opencode" && openRouterValue.isNotBlank()) {
+          openCodeCatalogChoices = runCatching {
+            withContext(Dispatchers.IO) {
+              openRouterApi.models(openRouterValue).map { model ->
+                AcpChoice("openrouter/" + model.id, model.name)
+              }
+            }
+          }.getOrDefault(emptyList())
+        }
         AcpSessionStore.save(this@AcpActivity, currentSession)
         appendLine("Connected. Session ${session.id}")
         refreshGitInfo()
@@ -2424,6 +2439,23 @@ class AcpActivity : AppCompatActivity() {
   }
 
   private fun switchModelConfirmed(choice: AcpChoice) {
+    if (engineValue() == "opencode" && local.isChecked && choice.value.startsWith("openrouter/")) {
+      val key = authRepo.getOpenRouterApiKey().orEmpty()
+      if (key.isBlank()) {
+        Toast.makeText(this, "OpenRouter API key is missing", Toast.LENGTH_LONG).show()
+        return
+      }
+      if (!Debian.writeOpencodeConfig(this, key, choice.value.removePrefix("openrouter/"))) {
+        Toast.makeText(this, "Could not save the OpenCode model configuration", Toast.LENGTH_LONG).show()
+        return
+      }
+      selectedModelId = choice.value
+      currentSession.model = choice.value
+      AcpSessionStore.save(this, currentSession)
+      if (connected) disconnect()
+      connect(resumeId = null)
+      return
+    }
     applySessionPreference(
       label = "Model",
       choice = choice,

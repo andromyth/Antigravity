@@ -10,8 +10,30 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class OpenRouterMessage(val role: String, val content: String)
+data class OpenRouterModel(val id: String, val name: String)
 
 class OpenRouterApi(private val client: OkHttpClient) {
+  suspend fun models(apiKey: String): List<OpenRouterModel> = withContext(Dispatchers.IO) {
+    val request = Request.Builder()
+      .url("https://openrouter.ai/api/v1/models")
+      .header("Authorization", "Bearer $apiKey")
+      .header("HTTP-Referer", "https://github.com/andromyth/Antigravity")
+      .header("X-Title", "Antigravity Mobile")
+      .get()
+      .build()
+    client.newCall(request).execute().use { response ->
+      val body = response.body?.string() ?: ""
+      if (!response.isSuccessful) throw Exception("OpenRouter models " + response.code + ": " + body)
+      val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
+      buildList {
+        for (i in 0 until data.length()) {
+          val item = data.optJSONObject(i) ?: continue
+          val id = item.optString("id").trim()
+          if (id.isNotBlank()) add(OpenRouterModel(id, item.optString("name").trim().ifBlank { id }))
+        }
+      }.sortedBy { it.name.lowercase() }
+    }
+  }
   suspend fun chat(apiKey: String, model: String, messages: List<OpenRouterMessage>): String =
     withContext(Dispatchers.IO) {
       val arr = JSONArray()
