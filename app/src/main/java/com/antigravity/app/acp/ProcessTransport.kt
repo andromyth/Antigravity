@@ -21,7 +21,7 @@ class ProcessTransport(
     } else {
       "exec /usr/local/bin/agy acp"
     }
-    val pb = Debian.guestProcess(context, command)
+    val pb = if (engine == "opencode") Debian.guestProcess(context, command) else Debian.agyProcess(context, command)
     if (engine != "opencode" && !apiKey.isNullOrBlank()) {
       pb.environment()["GEMINI_API_KEY"] = apiKey
     }
