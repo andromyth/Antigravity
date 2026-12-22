@@ -1,5 +1,11 @@
 package com.antigravity.app.util
 
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.ClickableSpan
+import android.text.style.URLSpan
+import android.view.View
 
 object Markdown {
   fun toHtml(text: String): String {
@@ -55,5 +61,41 @@ object Markdown {
 
   private val boldPattern = "\\*\\*(.+?)\\*\\*".toRegex()
 
-  fun toSpan(text: String): android.text.Spanned = android.text.Html.fromHtml(toHtml(text), android.text.Html.FROM_HTML_MODE_LEGACY)
+  fun toSpan(
+    text: String,
+    onLink: ((View, String) -> Unit)? = null
+  ): Spanned {
+    val spanned = android.text.Html.fromHtml(
+      toHtml(text),
+      android.text.Html.FROM_HTML_MODE_LEGACY
+    )
+    val builder = SpannableStringBuilder(spanned)
+    val urlSpans = builder.getSpans(0, builder.length, URLSpan::class.java)
+    for (span in urlSpans) {
+      val start = builder.getSpanStart(span)
+      val end = builder.getSpanEnd(span)
+      val flags = builder.getSpanFlags(span)
+      builder.removeSpan(span)
+      if (start >= 0 && end > start) {
+        builder.setSpan(SafeUrlSpan(span.url, onLink), start, end, flags)
+      }
+    }
+    return builder
+  }
+
+  private class SafeUrlSpan(
+    val url: String,
+    private val onLink: ((View, String) -> Unit)?
+  ) : ClickableSpan() {
+    override fun onClick(widget: View) {
+      val handler = onLink
+      if (handler != null) handler(widget, url)
+      else LinkHandler.open(widget.context, url)
+    }
+
+    override fun updateDrawState(ds: TextPaint) {
+      super.updateDrawState(ds)
+      ds.isUnderlineText = true
+    }
+  }
 }
