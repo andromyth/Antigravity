@@ -80,9 +80,15 @@ sealed class AcpEvent {
     val name: String?,
     val kind: String?,
     val status: String?,
-    val detail: String?
+    val input: String?,
+    val output: String?
   ) : AcpEvent()
-  data class ToolUpdate(val id: String, val status: String?, val detail: String?) : AcpEvent()
+  data class ToolUpdate(
+    val id: String,
+    val status: String?,
+    val input: String?,
+    val output: String?
+  ) : AcpEvent()
   data class Plan(val entries: List<String>) : AcpEvent()
   data class Usage(val used: Long, val size: Long, val cost: String?) : AcpEvent()
   data class Notice(val severity: String, val title: String, val description: String?) : AcpEvent()
@@ -605,12 +611,14 @@ class AcpEngine {
         name = update.optString("name").ifBlank { null },
         kind = update.optString("kind").ifBlank { null },
         status = update.optString("status").ifBlank { null },
-        detail = toolDetail(update)
+        input = toolInput(update),
+        output = toolOutput(update)
       ))
       "tool_call_update" -> emit(AcpEvent.ToolUpdate(
         id = update.optString("toolCallId"),
         status = update.optString("status").ifBlank { null },
-        detail = toolDetail(update)
+        input = toolInput(update),
+        output = toolOutput(update)
       ))
       "plan" -> {
         val entries = mutableListOf<String>()
@@ -761,6 +769,10 @@ class AcpEngine {
 
   companion object {
     private val EFFORT_KEYS = setOf("thought_level", "thinking_level", "effort", "reasoning_effort")
+    private val OUTPUT_TEXT_KEYS = listOf("output", "stdout", "text", "content", "result")
+    private const val TOOL_INPUT_VALUE_LIMIT = 8000
+    private const val TOOL_INPUT_LIMIT = 12000
+    private const val TOOL_OUTPUT_LIMIT = 12000
   }
 
   private fun contentText(value: Any?): String = when (value) {
@@ -774,25 +786,86 @@ class AcpEngine {
     else -> ""
   }
 
-  private fun toolDetail(obj: JSONObject): String? {
-    val parts = mutableListOf<String>()
-    obj.optJSONObject("rawInput")?.let { parts.add("input: ${it.toString().take(400)}") }
-    obj.opt("rawInput")?.let { if (it !is JSONObject) parts.add("input: ${it.toString().take(400)}") }
+  private fun toolInput(obj: JSONObject): String? {
+    val raw = obj.opt("rawInput") ?: return null
+    if (raw == JSONObject.NULL) return null
+    val formatted = when (raw) {
+      is JSONObject -> {
+        if (raw.length() == 0) return null
+        val out = StringBuilder()
+        val keys = raw.keys()
+        while (keys.hasNext()) {
+          val key = keys.next()
+          val value = raw.opt(key)
+          val text = if (value == null || value == JSONObject.NULL) "null" else value.toString()
+          if (out.isNotEmpty()) out.append('\n')
+          out.append(key).append(": ").append(text.take(TOOL_INPUT_VALUE_LIMIT))
+        }
+        out.toString()
+      }
+      is JSONArray -> raw.toString(2)
+      else -> raw.toString()
+    }
+    return formatted.trimEnd().takeIf { it.isNotBlank() }?.take(TOOL_INPUT_LIMIT)
+  }
+
+  private fun toolOutput(obj: JSONObject): String? {
+    val extras = mutableListOf<String>()
+    var contentBody: String? = null
     obj.optJSONArray("content")?.let { arr ->
+      val texts = mutableListOf<String>()
       for (i in 0 until arr.length()) {
         val item = arr.optJSONObject(i) ?: continue
         when (item.optString("type")) {
-          "content" -> contentText(item.opt("content")).takeIf { it.isNotBlank() }?.let { parts.add(it.take(800)) }
+          "content" -> contentText(item.opt("content")).trimEnd()
+            .takeIf { it.isNotBlank() }
+            ?.let { texts.add(it) }
           "diff" -> {
             val path = item.optString("path")
             val added = item.optString("newText").lineSequence().count()
-            parts.add("diff: $path ($added lines)")
+            extras.add("diff: $path ($added lines)")
           }
-          "terminal" -> parts.add("terminal: ${item.optString("terminalId")}")
+          "terminal" -> extras.add("terminal: ${item.optString("terminalId")}")
         }
       }
+      if (texts.isNotEmpty()) contentBody = texts.joinToString("\n")
     }
-    obj.opt("rawOutput")?.let { parts.add("output: ${it.toString().take(800)}") }
-    return parts.joinToString("\n").ifBlank { null }
+
+    val parts = mutableListOf<String>()
+    val rawText = rawOutputText(obj.opt("rawOutput"))
+    val body = contentBody
+    if (rawText != null) {
+      parts.add(rawText)
+      if (body != null && !rawText.contains(body.trim()) && !body.contains(rawText)) {
+        parts.add(body)
+      }
+    } else if (body != null) {
+      parts.add(body)
+    }
+    parts.addAll(extras)
+    return parts.joinToString("\n").trimEnd().takeIf { it.isNotBlank() }?.take(TOOL_OUTPUT_LIMIT)
+  }
+
+  private fun rawOutputText(raw: Any?): String? {
+    if (raw == null || raw == JSONObject.NULL) return null
+    val text = when (raw) {
+      is JSONObject -> {
+        var found: String? = null
+        for (key in OUTPUT_TEXT_KEYS) {
+          val value = raw.opt(key)
+          if (value != null && value != JSONObject.NULL) {
+            val candidate = value.toString()
+            if (candidate.isNotBlank()) {
+              found = candidate
+              break
+            }
+          }
+        }
+        found ?: raw.toString()
+      }
+      is JSONArray -> raw.toString()
+      else -> raw.toString()
+    }
+    return text.trimEnd().takeIf { it.isNotBlank() }
   }
 }

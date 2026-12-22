@@ -1291,7 +1291,9 @@ class AcpActivity : AppCompatActivity() {
     val view = layoutInflater.inflate(R.layout.item_chat_tool, chatContainer, false)
     bindToolCard(view, item)
     view.findViewById<LinearLayout>(R.id.tool_bubble_box).setOnClickListener {
-      if (item.detail.isNullOrBlank()) return@setOnClickListener
+      if (item.toolInput.isNullOrBlank() && item.toolOutput.isNullOrBlank() && item.detail.isNullOrBlank()) {
+        return@setOnClickListener
+      }
       AppSheet.haptic(it)
       item.expanded = !item.expanded
       bindToolCard(view, item)
@@ -1306,7 +1308,11 @@ class AcpActivity : AppCompatActivity() {
     val tvTitle = view.findViewById<TextView>(R.id.tv_tool_title)
     val tvSub = view.findViewById<TextView>(R.id.tv_tool_subtitle)
     val chev = view.findViewById<TextView>(R.id.tv_tool_chevron)
-    val tvDetail = view.findViewById<TextView>(R.id.tv_tool_detail)
+    val inputSection = view.findViewById<View>(R.id.tool_input_section)
+    val tvInput = view.findViewById<TextView>(R.id.tv_tool_input)
+    val outputSection = view.findViewById<View>(R.id.tool_output_section)
+    val tvOutputLabel = view.findViewById<TextView>(R.id.tv_tool_output_label)
+    val tvOutput = view.findViewById<TextView>(R.id.tv_tool_output)
 
     val kind = item.toolKind.orEmpty().lowercase(Locale.ROOT)
     val titleLower = item.title.orEmpty().lowercase(Locale.ROOT)
@@ -1328,20 +1334,43 @@ class AcpActivity : AppCompatActivity() {
     }
     tvSub.text = if (kind.isNotBlank()) "$kind · $statusWord" else statusWord
 
-    if (!item.detail.isNullOrBlank()) {
+    val input = item.toolInput?.trimEnd()?.takeIf { it.isNotBlank() }
+    val output = (item.toolOutput ?: item.detail)?.trimEnd()?.takeIf { it.isNotBlank() }
+    val hasBody = input != null || output != null
+    if (hasBody) {
       chev.visibility = View.VISIBLE
       chev.text = if (item.expanded) "▾" else "▸"
-      tvDetail.text = item.detail
-      tvDetail.visibility = if (item.expanded) View.VISIBLE else View.GONE
     } else {
       chev.visibility = View.GONE
-      tvDetail.visibility = View.GONE
+    }
+
+    if (hasBody && item.expanded && input != null) {
+      inputSection.visibility = View.VISIBLE
+      tvInput.text = input
+    } else {
+      inputSection.visibility = View.GONE
+    }
+    if (hasBody && item.expanded && output != null) {
+      outputSection.visibility = View.VISIBLE
+      tvOutputLabel.text = if (kind == "plan") "PLAN" else "OUTPUT"
+      tvOutput.text = output
+    } else {
+      outputSection.visibility = View.GONE
     }
   }
 
   private fun addPlanCardView(item: ChatItem) {
     val view = addToolCardView(item)
     view.findViewById<TextView>(R.id.tv_tool_disc).text = "☰"
+  }
+
+  private fun mergeToolOutput(current: String?, incoming: String?): String? {
+    if (incoming.isNullOrBlank()) return current
+    if (current.isNullOrBlank()) return incoming
+    if (incoming == current) return current
+    if (incoming.startsWith(current)) return incoming
+    if (current.startsWith(incoming)) return current
+    return incoming
   }
 
   private fun addSystemNoteView(item: ChatItem) {
@@ -1983,7 +2012,7 @@ class AcpActivity : AppCompatActivity() {
         title = "git $gitArgs",
         toolKind = "git",
         status = if (res.first == 0) "completed" else "error",
-        detail = output,
+        toolOutput = output,
         expanded = true
       )
       currentSession.items.add(toolItem)
@@ -2866,12 +2895,13 @@ class AcpActivity : AppCompatActivity() {
       is AcpEvent.AgentText -> appendAiText(event.text)
       is AcpEvent.AgentThought -> appendThoughtChunk(event.text)
       is AcpEvent.ToolCall -> {
-        if (recoverFromTermuxSandbox(event.detail, "tool")) return
+        if (recoverFromTermuxSandbox(listOfNotNull(event.input, event.output).joinToString("\n"), "tool")) return
         finalizeThoughtBox()
         val kind = event.kind ?: "tool"
         syncTyping("running ${event.title.take(24)}…")
         appendLine("[$kind] ${event.title}")
-        event.detail?.let { appendLine(it) }
+        event.input?.let { appendLine(it) }
+        event.output?.let { appendLine(it) }
 
         val toolItem = ChatItem(
           id = event.id.ifBlank { java.util.UUID.randomUUID().toString() },
@@ -2879,7 +2909,8 @@ class AcpActivity : AppCompatActivity() {
           title = event.title,
           toolKind = kind,
           status = event.status ?: "running",
-          detail = event.detail,
+          toolInput = event.input,
+          toolOutput = event.output,
           expanded = false
         )
         currentSession.items.add(toolItem)
@@ -2889,18 +2920,17 @@ class AcpActivity : AppCompatActivity() {
         if (pinnedBottom) scrollToEnd(immediate = false)
       }
       is AcpEvent.ToolUpdate -> {
-        if (recoverFromTermuxSandbox("${event.status.orEmpty()}\n${event.detail.orEmpty()}", "tool")) return
+        if (recoverFromTermuxSandbox("${event.status.orEmpty()}\n${event.input.orEmpty()}\n${event.output.orEmpty()}", "tool")) return
         val head = "[${event.status ?: "update"}]"
         appendLine(head)
-        event.detail?.let { appendLine(it) }
+        event.output?.let { appendLine(it) }
 
         val existing = toolViewsById[event.id]
         if (existing != null) {
           val (item, view) = existing
           if (!event.status.isNullOrBlank()) item.status = event.status
-          if (!event.detail.isNullOrBlank()) {
-            item.detail = if (item.detail.isNullOrBlank()) event.detail else "${item.detail}\n${event.detail}"
-          }
+          if (!event.input.isNullOrBlank()) item.toolInput = event.input
+          if (!event.output.isNullOrBlank()) item.toolOutput = mergeToolOutput(item.toolOutput, event.output)
           bindToolCard(view, item)
         }
       }

@@ -17,6 +17,8 @@ data class ChatItem(
   var text: String = "",
   var title: String? = null,
   var detail: String? = null,
+  var toolInput: String? = null,
+  var toolOutput: String? = null,
   var status: String? = null,
   var toolKind: String? = null,
   var model: String? = null,
@@ -178,6 +180,8 @@ object AcpSessionStore {
         put("text", item.text)
         item.title?.let { put("title", it) }
         item.detail?.let { put("detail", it) }
+        item.toolInput?.let { put("toolInput", it) }
+        item.toolOutput?.let { put("toolOutput", it) }
         item.status?.let { put("status", it) }
         item.toolKind?.let { put("toolKind", it) }
         item.model?.let { put("model", it) }
@@ -221,19 +225,23 @@ object AcpSessionStore {
           attArr.optJSONObject(j)?.let { ChatAttachment.fromJson(it) }?.let { attachments.add(it) }
         }
       }
-      items.add(ChatItem(
+      val item = ChatItem(
         id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
         kind = kind,
         text = o.optString("text"),
         title = o.optString("title").ifBlank { null },
         detail = o.optString("detail").ifBlank { null },
+        toolInput = o.optString("toolInput").ifBlank { null },
+        toolOutput = o.optString("toolOutput").ifBlank { null },
         status = o.optString("status").ifBlank { null },
         toolKind = o.optString("toolKind").ifBlank { null },
         model = o.optString("model").ifBlank { null },
         attachments = attachments,
         timestamp = o.optLong("timestamp", System.currentTimeMillis()),
         expanded = o.optBoolean("expanded", false)
-      ))
+      )
+      migrateLegacyToolDetail(item)
+      items.add(item)
     }
     val extraOptions = mutableMapOf<String, String>()
     obj.optJSONObject("extraOptions")?.let { eo ->
@@ -259,5 +267,65 @@ object AcpSessionStore {
       updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
       items = items
     )
+  }
+
+  /**
+   * Older builds stored tool input and output concatenated in [ChatItem.detail]
+   * with `input:` / `output:` prefixes, repeating input on every update. Split
+   * those back apart so old sessions render in the separate INPUT/OUTPUT blocks.
+   */
+  private fun migrateLegacyToolDetail(item: ChatItem) {
+    if (item.kind != ChatItemKind.TOOL) return
+    if (!item.toolInput.isNullOrBlank() || !item.toolOutput.isNullOrBlank()) return
+    val detail = item.detail?.takeIf { it.isNotBlank() } ?: return
+    if (!detail.contains("input: ") && !detail.contains("output: ")) return
+
+    var input: String? = null
+    val outputLines = mutableListOf<String>()
+    for (rawLine in detail.lineSequence()) {
+      val line = rawLine.trimEnd()
+      val trimmed = line.trim()
+      when {
+        trimmed.startsWith("input: ") -> {
+          if (input == null) input = formatLegacyInput(trimmed.removePrefix("input: ").trim())
+        }
+        trimmed.startsWith("output: ") -> {
+          val parsed = formatLegacyOutput(trimmed.removePrefix("output: ").trim())
+          if (parsed.isNotBlank() && outputLines.none { it.contains(parsed) || parsed.contains(it) }) {
+            outputLines.add(parsed)
+          }
+        }
+        trimmed.isNotEmpty() -> outputLines.add(line)
+      }
+    }
+    if (input.isNullOrBlank() && outputLines.isEmpty()) return
+    item.toolInput = input?.takeIf { it.isNotBlank() }
+    item.toolOutput = outputLines.joinToString("\n").trim().takeIf { it.isNotBlank() }
+    item.detail = null
+  }
+
+  private fun formatLegacyInput(raw: String): String {
+    val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return raw
+    val keys = obj.keys()
+    val out = mutableListOf<String>()
+    while (keys.hasNext()) {
+      val key = keys.next()
+      val value = obj.opt(key)
+      val text = if (value == null || value == JSONObject.NULL) "null" else value.toString()
+      out.add("$key: $text")
+    }
+    return out.joinToString("\n").ifBlank { raw }
+  }
+
+  private fun formatLegacyOutput(raw: String): String {
+    val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return raw
+    for (key in listOf("output", "stdout", "text", "content", "result")) {
+      val value = obj.opt(key)
+      if (value != null && value != JSONObject.NULL) {
+        val text = value.toString().trimEnd()
+        if (text.isNotBlank()) return text
+      }
+    }
+    return raw
   }
 }

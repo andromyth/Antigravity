@@ -74,17 +74,66 @@
         android:visibility="gone" />
     </LinearLayout>
 
-    <TextView
-      android:id="@+id/tv_tool_detail"
+    <LinearLayout
+      android:id="@+id/tool_input_section"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_marginTop="8dp"
-      android:background="@drawable/bg_git_bar"
-      android:fontFamily="monospace"
-      android:padding="8dp"
-      android:textColor="@color/on_background"
-      android:textIsSelectable="true"
-      android:textSize="11sp"
-      android:visibility="gone" />
+      android:orientation="vertical"
+      android:visibility="gone">
+
+      <TextView
+        android:id="@+id/tv_tool_input_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:letterSpacing="0.1"
+        android:paddingTop="8dp"
+        android:paddingBottom="2dp"
+        android:text="INPUT"
+        android:textColor="@color/text_secondary"
+        android:textSize="10sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/tv_tool_input"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_git_bar"
+        android:fontFamily="monospace"
+        android:padding="8dp"
+        android:textColor="@color/on_background"
+        android:textIsSelectable="true"
+        android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+      android:id="@+id/tool_output_section"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical"
+      android:visibility="gone">
+
+      <TextView
+        android:id="@+id/tv_tool_output_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:letterSpacing="0.1"
+        android:paddingTop="8dp"
+        android:paddingBottom="2dp"
+        android:text="OUTPUT"
+        android:textColor="@color/text_secondary"
+        android:textSize="10sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/tv_tool_output"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_git_bar"
+        android:fontFamily="monospace"
+        android:padding="8dp"
+        android:textColor="@color/on_background"
+        android:textIsSelectable="true"
+        android:textSize="11sp" />
+    </LinearLayout>
   </LinearLayout>
 </LinearLayout>
