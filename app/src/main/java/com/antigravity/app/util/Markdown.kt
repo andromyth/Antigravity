@@ -55,11 +55,25 @@ object Markdown {
     // simple bold **text**
     out = boldPattern.replace(out) { "<b>${it.groupValues[1]}</b>" }
     out = out.replace("`(.+?)`".toRegex()) { "<code>${it.groupValues[1]}</code>" }
-    out = out.replace("\\[(.+?)\\]\\((.+?)\\)".toRegex()) { "<a href=\"${it.groupValues[2]}\">${it.groupValues[1]}</a>" }
+    val links = mutableListOf<String>()
+    out = "\\[(.+?)\\]\\((.+?)\\)".toRegex().replace(out) {
+      val token = "\u0001L${links.size}\u0001"
+      links += "<a href=\"${it.groupValues[2]}\">${it.groupValues[1]}</a>"
+      token
+    }
+    out = apkPathPattern.replace(out) { match ->
+      val url = match.value
+      "<a href=\"$url\">$url</a>"
+    }
+    links.forEachIndexed { index, html ->
+      out = out.replace("\u0001L$index\u0001", html)
+    }
     return out
   }
 
   private val boldPattern = "\\*\\*(.+?)\\*\\*".toRegex()
+  private val apkPathPattern =
+    Regex("""(?<![\w:/="'>])(?:file://)?/[^\s<>"'()]+\.apk\b""", RegexOption.IGNORE_CASE)
 
   fun toSpan(
     text: String,

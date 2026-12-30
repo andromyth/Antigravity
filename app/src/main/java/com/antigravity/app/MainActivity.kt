@@ -34,6 +34,8 @@ import com.antigravity.app.data.InteractionEvent
 import com.antigravity.app.data.InteractionsApi
 import com.antigravity.app.data.defaultClient
 import com.antigravity.app.ui.AppSheet
+import com.antigravity.app.util.AppFileActions
+import com.antigravity.app.util.LinkHandler
 import com.antigravity.app.util.Markdown
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.common.api.ApiException
@@ -449,11 +451,22 @@ class MainActivity : AppCompatActivity() {
       try {
         val tar = artifacts.download(environmentId!!, api)
         val files = artifacts.extract(tar, environmentId!!)
-        val names = files.joinToString("\n") { it.name }
         runOnUiThread {
-          AppSheet.show(this@MainActivity, "Artifacts (${files.size})", environmentId)
-            ?.msg(if (names.isNotBlank()) names else "(no files)")
-            ?.pill("Close", AppSheet.QUIET)
+          val sheet = AppSheet.show(this@MainActivity, "Artifacts (${files.size})", environmentId)
+          if (files.isEmpty()) sheet?.msg("(no files)")
+          for (file in files) {
+            val relative = runCatching { file.relativeTo(artifacts.artifactsDir).path }.getOrDefault(file.name)
+            val label = if (AppFileActions.isApk(file)) "📦" else "📄"
+            sheet?.row(label, file.name, relative, getColor(R.color.primary)) {
+              sheet.dismiss()
+              if (AppFileActions.isApk(file)) {
+                AppFileActions.showApkSheet(this@MainActivity, file)
+              } else {
+                LinkHandler.open(this@MainActivity, file.absolutePath)
+              }
+            }
+          }
+          sheet?.pill("Close", AppSheet.QUIET)
         }
       } catch (e: Exception) {
         runOnUiThread { Toast.makeText(this@MainActivity, "Artifact error: ${e.message}", Toast.LENGTH_LONG).show() }

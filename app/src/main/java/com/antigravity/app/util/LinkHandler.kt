@@ -93,6 +93,10 @@ object LinkHandler {
   }
 
   private fun showFile(context: Context, file: File) {
+    if (AppFileActions.isApk(file)) {
+      AppFileActions.showApkSheet(context, file)
+      return
+    }
     val text = readPreview(file)
     if (text == null) {
       Toast.makeText(context, "Could not read ${file.name}", Toast.LENGTH_LONG).show()
