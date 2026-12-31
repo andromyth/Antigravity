@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.antigravity.app.R
+import com.antigravity.app.ui.SystemBars
 import com.antigravity.app.data.GithubApi
 import com.antigravity.app.data.defaultClient
 import kotlinx.coroutines.launch
@@ -30,6 +31,7 @@ class GithubActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_github)
+    SystemBars.apply(this)
 
     status = findViewById(R.id.status)
     pat = findViewById(R.id.pat)

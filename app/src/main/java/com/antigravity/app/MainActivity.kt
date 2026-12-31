@@ -34,6 +34,7 @@ import com.antigravity.app.data.InteractionEvent
 import com.antigravity.app.data.InteractionsApi
 import com.antigravity.app.data.defaultClient
 import com.antigravity.app.ui.AppSheet
+import com.antigravity.app.ui.SystemBars
 import com.antigravity.app.util.AppFileActions
 import com.antigravity.app.util.LinkHandler
 import com.antigravity.app.util.Markdown
@@ -138,10 +139,12 @@ class MainActivity : AppCompatActivity() {
         setPadding(32, 32, 32, 32)
       }
       setContentView(ScrollView(this).apply { addView(tv) })
+      SystemBars.apply(this)
       return
     }
 
     setContentView(R.layout.activity_main)
+    SystemBars.apply(this)
     auth = AuthRepository(applicationContext)
     store = ConversationStore()
     api = InteractionsApi(defaultClient(), auth.currentAuth())

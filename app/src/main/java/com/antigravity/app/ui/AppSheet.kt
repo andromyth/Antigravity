@@ -168,6 +168,7 @@ class AppSheet private constructor(private val act: Activity) {
     panel.addView(pillsContainer)
 
     dlg.setContentView(root)
+    SystemBars.applyInsetsPadding(panel, applyTop = false)
     dlg.setOnDismissListener {
       if (!dismissed) {
         dismissed = true

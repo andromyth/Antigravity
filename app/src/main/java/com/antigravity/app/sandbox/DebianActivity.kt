@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.antigravity.app.R
+import com.antigravity.app.ui.SystemBars
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -47,6 +48,7 @@ class DebianActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_debian)
+    SystemBars.apply(this)
 
     status = findViewById(R.id.status)
     size = findViewById(R.id.size)

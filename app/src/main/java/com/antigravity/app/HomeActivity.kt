@@ -21,6 +21,7 @@ import com.antigravity.app.background.BackgroundRunner
 import com.antigravity.app.data.Project
 import com.antigravity.app.data.ProjectsStore
 import com.antigravity.app.sandbox.Debian
+import com.antigravity.app.ui.SystemBars
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,10 +57,12 @@ class HomeActivity : AppCompatActivity() {
         setPadding(32, 32, 32, 32)
       }
       setContentView(ScrollView(this).apply { addView(tv) })
+      SystemBars.apply(this)
       return
     }
 
     setContentView(R.layout.activity_home)
+    SystemBars.apply(this)
     deck = findViewById(R.id.deck)
     status = findViewById(R.id.status)
     buildDeck()

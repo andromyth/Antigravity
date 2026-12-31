@@ -46,6 +46,7 @@ import com.antigravity.app.github.GithubActivity
 import com.antigravity.app.sandbox.Debian
 import com.antigravity.app.sandbox.DebianActivity
 import com.antigravity.app.ui.AppSheet
+import com.antigravity.app.ui.SystemBars
 import com.antigravity.app.util.Markdown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -176,6 +177,7 @@ class AcpActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_acp)
+    SystemBars.apply(this)
 
     bindViews()
     initConnectionFields()
