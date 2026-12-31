@@ -259,12 +259,12 @@ object Debian {
   }
 
   /**
-   * Writes the provider credentials and default model that the standalone
-   * OpenCode binary reads from its app-private HOME. Model must be a catalog
-   * id like `google/gemma-4-31b-it:free`; it is prefixed with the provider id.
+   * Writes OpenCode configuration in its app-private HOME. When an OpenRouter
+   * API key is provided, it is saved to auth.json and OpenRouter models are
+   * available alongside OpenCode's built-in models. When blank, OpenCode runs
+   * standalone with its own default/free models and no OpenRouter key required.
    */
-  fun writeOpencodeConfig(c: Context, openRouterKey: String, model: String): Boolean {
-    if (openRouterKey.isBlank()) return false
+  fun writeOpencodeConfig(c: Context, openRouterKey: String, model: String? = null): Boolean {
     return try {
       ensureOpencodeDirs(c)
       val authDir = File(opencodeHomeDir(c), ".local/share/opencode")
@@ -272,15 +272,33 @@ object Debian {
       authDir.mkdirs()
       cfgDir.mkdirs()
       val authFile = File(authDir, "auth.json")
-      val auth = runCatching { JSONObject(authFile.readText()) }.getOrDefault(JSONObject())
-      auth.put("openrouter", JSONObject().put("type", "api").put("key", openRouterKey.trim()))
-      authFile.writeText(auth.toString(2), Charsets.UTF_8)
       val cfgFile = File(cfgDir, "opencode.json")
       val cfg = runCatching { JSONObject(cfgFile.readText()) }.getOrDefault(JSONObject())
       cfg.put("\$schema", "https://opencode.ai/config.json")
-      val id = model.trim().removePrefix("openrouter/")
-      cfg.put("model", "openrouter/$id")
       cfg.put("autoupdate", false)
+
+      val key = openRouterKey.trim()
+      if (key.isNotEmpty()) {
+        val auth = runCatching { JSONObject(authFile.readText()) }.getOrDefault(JSONObject())
+        auth.put("openrouter", JSONObject().put("type", "api").put("key", key))
+        authFile.writeText(auth.toString(2), Charsets.UTF_8)
+        val trimmedModel = model?.trim().orEmpty()
+        if (trimmedModel.isNotEmpty() && !trimmedModel.startsWith("opencode/")) {
+          val id = trimmedModel.removePrefix("openrouter/")
+          cfg.put("model", "openrouter/$id")
+        }
+      } else {
+        if (cfg.optString("model", "").startsWith("openrouter/")) {
+          cfg.remove("model")
+        }
+        if (authFile.isFile) {
+          val auth = runCatching { JSONObject(authFile.readText()) }.getOrNull()
+          if (auth != null && auth.has("openrouter")) {
+            auth.remove("openrouter")
+            authFile.writeText(auth.toString(2), Charsets.UTF_8)
+          }
+        }
+      }
       cfgFile.writeText(cfg.toString(2), Charsets.UTF_8)
       true
     } catch (e: Exception) {

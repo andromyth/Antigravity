@@ -1746,7 +1746,7 @@ class AcpActivity : AppCompatActivity() {
   private fun showModelSheet() {
     val isOpenCode = engineValue() == "opencode"
     val subtitle = if (isOpenCode) {
-      "OpenCode provider models (agentic) — set the OpenRouter key in Connection settings"
+      "OpenCode models (optional OpenRouter key for more)"
     } else if (connected) {
       "Engine models + OpenRouter (incl. free)"
     } else {
@@ -2219,13 +2219,6 @@ class AcpActivity : AppCompatActivity() {
     val needDebian = engineName != "opencode" && !Debian.probeOk(this)
     val needEngine = if (engineName == "opencode") !Debian.opencodeReady(this) else !Debian.agyReady(this)
     if (local.isChecked && (needDebian || needEngine)) {
-      if (engineName == "opencode" && openRouterKey.text.toString().trim().isBlank()) {
-        appendLine("[error] OpenCode is agentic via OpenRouter — add an OpenRouter API key below, then tap Connect.")
-        status.text = "OpenRouter key required for OpenCode"
-        connectionPanel.visibility = View.VISIBLE
-        openRouterKey.requestFocus()
-        return
-      }
       connecting = true
       refreshStatus()
       btnConnect.isEnabled = false
@@ -2239,10 +2232,11 @@ class AcpActivity : AppCompatActivity() {
             val installed = Debian.opencodeReady(this@AcpActivity) ||
               Debian.ensureOpencode(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } }
             if (installed) {
+              val orKey = openRouterKey.text.toString().trim()
               Debian.writeOpencodeConfig(
                 this@AcpActivity,
-                openRouterKey.text.toString().trim(),
-                opencodeDefaultModel()
+                orKey,
+                if (orKey.isNotEmpty()) opencodeDefaultModel() else null
               )
             }
             installed
@@ -2330,20 +2324,15 @@ class AcpActivity : AppCompatActivity() {
     val keyValue = apiKey.text.toString().trim().ifBlank { null }
     val openRouterValue = openRouterKey.text.toString().trim()
     val engineName = engineValue()
-    if (engineName == "opencode" && openRouterValue.isBlank()) {
-      appendLine("[error] OpenCode is agentic via OpenRouter — add an OpenRouter API key below.")
-      status.text = "OpenRouter key required for OpenCode"
-      connecting = false
-      connectionPanel.visibility = View.VISIBLE
-      openRouterKey.requestFocus()
-      refreshUi()
-      return
-    }
     if (engineName == "opencode") {
       openRouterMode = false
       prefs.edit().putBoolean("openrouter_mode", false).apply()
       if (useLocalDebian) {
-        Debian.writeOpencodeConfig(this, openRouterValue, opencodeDefaultModel())
+        Debian.writeOpencodeConfig(
+          this,
+          openRouterValue,
+          if (openRouterValue.isNotEmpty()) opencodeDefaultModel() else null
+        )
       }
     }
 
@@ -2366,7 +2355,11 @@ class AcpActivity : AppCompatActivity() {
       resumeId == currentSession.acpSessionId
     val effectiveResume = if (engineChanged || !sessionIdentityMatches) null else resumeId
     val modelForEngine = if (engineName == "opencode") {
-      selectedModelId?.takeIf { it.startsWith("openrouter/") }
+      if (openRouterValue.isBlank()) {
+        selectedModelId?.takeIf { it.startsWith("opencode/") }
+      } else {
+        selectedModelId?.takeIf { it.startsWith("openrouter/") || it.startsWith("opencode/") }
+      }
     } else {
       selectedModelId
     }

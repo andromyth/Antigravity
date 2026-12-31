@@ -202,7 +202,7 @@ class AcpEngine {
         if (config.engine == "opencode") {
           throw AcpException(
             -32000,
-            "OpenCode has no provider credentials. Add an OpenRouter API key in Connection settings. ($detail)"
+            "OpenCode authentication failed. Pick a built-in OpenCode model or add an OpenRouter API key in Connection settings. ($detail)"
           )
         }
         throw AcpException(
