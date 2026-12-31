@@ -9,19 +9,27 @@ class ProcessTransport(
   private val context: Context,
   private val apiKey: String? = null,
   private val openRouterApiKey: String? = null,
-  private val engine: String = "agy"
+  private val engine: String = "agy",
+  private val cwd: String? = null
 ) : AcpTransport {
   private var process: Process? = null
 
-  override val label: String get() = if (engine == "opencode") "local-debian:opencode" else "local-debian:agy"
+  override val label: String get() = if (engine == "opencode") "native:opencode" else "local-debian:agy"
 
   override fun open(): Pair<InputStream, OutputStream> {
-    val command = if (engine == "opencode") {
-      "exec /usr/local/bin/opencode --print-logs acp"
+    val pb = if (engine == "opencode") {
+      val hostCwd = Debian.hostWorkspacePath(context, cwd ?: "/root/project")
+      val args = listOf(
+        Debian.opencodePath(context).absolutePath,
+        "acp",
+        "--print-logs",
+        "--cwd",
+        hostCwd
+      )
+      Debian.opencodeProcess(context, args, hostCwd)
     } else {
-      "exec /usr/local/bin/agy acp"
+      Debian.agyProcess(context, "exec /usr/local/bin/agy acp")
     }
-    val pb = if (engine == "opencode") Debian.guestProcess(context, command) else Debian.agyProcess(context, command)
     if (engine != "opencode" && !apiKey.isNullOrBlank()) {
       pb.environment()["GEMINI_API_KEY"] = apiKey
     }

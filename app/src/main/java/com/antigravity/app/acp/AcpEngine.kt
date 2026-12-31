@@ -1,6 +1,7 @@
 package com.antigravity.app.acp
 
 import android.content.Context
+import com.antigravity.app.sandbox.Debian
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -105,6 +106,9 @@ sealed class AcpEvent {
 class AcpEngine {
   private val sessionSwitchMutex = Mutex()
   private var client: AcpClient? = null
+  private var appContext: Context? = null
+  private var activeEngine: String = "agy"
+  private var activeLocal: Boolean = false
   private var onEvent: ((AcpEvent) -> Unit)? = null
   private var onPermission: (suspend (JSONObject) -> JSONObject)? = null
   @Volatile private var suppressingReplay = false
@@ -125,8 +129,12 @@ class AcpEngine {
     this@AcpEngine.onEvent = onEvent
     this@AcpEngine.onPermission = onPermission
 
+    appContext = context.applicationContext
+    activeEngine = config.engine
+    activeLocal = config.localDebian
+
     val transport: AcpTransport = if (config.localDebian) {
-      ProcessTransport(context, config.apiKey, config.openRouterApiKey, config.engine)
+      ProcessTransport(context, config.apiKey, config.openRouterApiKey, config.engine, config.cwd)
     } else {
       SocketTransport(config.host, config.port)
     }
@@ -300,19 +308,29 @@ class AcpEngine {
     }
   }
 
+  private fun effectiveCwd(cwd: String): String {
+    val ctx = appContext
+    return if (ctx != null && activeLocal && activeEngine == "opencode") {
+      Debian.hostWorkspacePath(ctx, cwd)
+    } else {
+      cwd
+    }
+  }
+
   private suspend fun openOrResumeSession(
     c: AcpClient,
     cwd: String,
     resumeSessionId: String?,
     suppressReplay: Boolean
   ): AcpSession {
+    val sessionCwd = effectiveCwd(cwd)
     if (!resumeSessionId.isNullOrBlank()) {
       suppressingReplay = suppressReplay
       val loaded = try {
         runCatching {
           c.request("session/load", JSONObject().apply {
             put("sessionId", resumeSessionId)
-            put("cwd", cwd)
+            put("cwd", sessionCwd)
             put("mcpServers", JSONArray())
           }, 15_000)
         }.getOrNull()
@@ -324,7 +342,7 @@ class AcpEngine {
       }
     }
     val created = c.request("session/new", JSONObject().apply {
-      put("cwd", cwd)
+      put("cwd", sessionCwd)
       put("mcpServers", JSONArray())
     }, 60_000)
     return parseSession(created)

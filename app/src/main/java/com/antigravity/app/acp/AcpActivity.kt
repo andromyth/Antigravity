@@ -193,9 +193,9 @@ class AcpActivity : AppCompatActivity() {
     val selectedEngineReady = if (engineValue() == "opencode") {
       Debian.opencodeReady(this)
     } else {
-      Debian.agyReady(this)
+      Debian.probeOk(this) && Debian.agyReady(this)
     }
-    if (local.isChecked && Debian.probeOk(this) && selectedEngineReady) {
+    if (local.isChecked && selectedEngineReady) {
       connectionPanel.visibility = View.GONE
       connect(resumeId = currentSession.acpSessionId)
     }
@@ -2216,7 +2216,7 @@ class AcpActivity : AppCompatActivity() {
       local.isChecked = true
     }
     val engineName = engineValue()
-    val needDebian = !Debian.probeOk(this)
+    val needDebian = engineName != "opencode" && !Debian.probeOk(this)
     val needEngine = if (engineName == "opencode") !Debian.opencodeReady(this) else !Debian.agyReady(this)
     if (local.isChecked && (needDebian || needEngine)) {
       if (engineName == "opencode" && openRouterKey.text.toString().trim().isBlank()) {
@@ -2230,17 +2230,11 @@ class AcpActivity : AppCompatActivity() {
       refreshStatus()
       btnConnect.isEnabled = false
       appendLine(
-        if (engineName == "opencode") "Preparing Debian 12 and the OpenCode engine..."
+        if (engineName == "opencode") "Preparing the standalone OpenCode engine..."
         else "Preparing Debian 12, Git, and the official agent engine..."
       )
       lifecycleScope.launch {
         val ok = withContext(Dispatchers.IO) {
-          var ready = Debian.probeOk(this@AcpActivity)
-          if (!ready) {
-            ready = Debian.install(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } } &&
-              Debian.probeOk(this@AcpActivity)
-          }
-          if (!ready) return@withContext false
           if (engineName == "opencode") {
             val installed = Debian.opencodeReady(this@AcpActivity) ||
               Debian.ensureOpencode(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } }
@@ -2253,6 +2247,12 @@ class AcpActivity : AppCompatActivity() {
             }
             installed
           } else {
+            var ready = Debian.probeOk(this@AcpActivity)
+            if (!ready) {
+              ready = Debian.install(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } } &&
+                Debian.probeOk(this@AcpActivity)
+            }
+            if (!ready) return@withContext false
             Debian.agyReady(this@AcpActivity) || runCatching {
               Debian.install(this@AcpActivity) { msg -> runOnUiThread { appendLine(msg) } } &&
                 Debian.agyReady(this@AcpActivity)
@@ -2372,9 +2372,19 @@ class AcpActivity : AppCompatActivity() {
     }
 
     connecting = true
-    status.text = if (local.isChecked) "Connecting to Debian agent…" else "Connecting to $hostValue:$portValue…"
+    status.text = when {
+      local.isChecked && engineName == "opencode" -> "Connecting to OpenCode…"
+      local.isChecked -> "Connecting to Debian agent…"
+      else -> "Connecting to $hostValue:$portValue…"
+    }
     btnConnect.isEnabled = false
-    appendLine(if (local.isChecked) "Connecting to local Debian agent ($cwdValue)" else "Connecting to $hostValue:$portValue ($cwdValue)")
+    appendLine(
+      when {
+        local.isChecked && engineName == "opencode" -> "Connecting to standalone OpenCode agent ($cwdValue)"
+        local.isChecked -> "Connecting to local Debian agent ($cwdValue)"
+        else -> "Connecting to $hostValue:$portValue ($cwdValue)"
+      }
+    )
 
     val connectingConversationId = currentSession.id
     val connectingWorkspace = AcpSessionStore.workspaceKey(cwdValue)

@@ -38,69 +38,237 @@ object Debian {
   fun agyVersion(c: Context): String? =
     runCatching { File(dir(c), ".agy-version").takeIf { it.isFile }?.readText()?.trim()?.ifBlank { null } }.getOrNull()
 
-  private const val OPENCODE_TARBALL =
-    "https://github.com/anomalyco/opencode/releases/latest/download/opencode-linux-arm64.tar.gz"
+  private const val OPENCODE_PAYLOAD_URL =
+    "https://github.com/andromyth/andromyth-opencode-android-secure/releases/download/standalone-payload-v1/oc_pkg.bin"
+  private const val OPENCODE_PAYLOAD_SHA256 =
+    "6384e745af0ee988a6f51e8aa205c0d71b614e0bb100d22c4e535b355d673a7d"
 
-  fun opencodePath(c: Context): File = File(rootfsDir(c), "usr/local/bin/opencode")
-  fun opencodeReady(c: Context): Boolean = opencodePath(c).isFile && opencodePath(c).canExecute()
+  fun opencodeDir(c: Context): File = File(c.filesDir, "opencode")
+  fun opencodeHomeDir(c: Context): File = File(opencodeDir(c), "home")
+  fun opencodePath(c: Context): File = File(opencodeDir(c), "bin/opencode")
+  fun opencodeReady(c: Context): Boolean {
+    val bin = opencodePath(c)
+    return bin.isFile && bin.canExecute() && isElf(bin)
+  }
   fun opencodeVersion(c: Context): String? =
-    runCatching { File(dir(c), ".opencode-version").takeIf { it.isFile }?.readText()?.trim()?.ifBlank { null } }.getOrNull()
+    runCatching { File(opencodeDir(c), ".opencode-version").takeIf { it.isFile }?.readText()?.trim()?.ifBlank { null } }.getOrNull()
+
+  fun ensureOpencodeDirs(c: Context) {
+    val base = opencodeDir(c)
+    val home = opencodeHomeDir(c)
+    listOf(
+      base,
+      File(base, "bin"),
+      File(base, "tmp"),
+      home,
+      File(home, ".local/share/opencode"),
+      File(home, ".config/opencode"),
+      File(home, ".cache"),
+      File(home, ".local/state"),
+      File(c.filesDir, "projects")
+    ).forEach { runCatching { it.mkdirs() } }
+  }
+
+  fun hostWorkspacePath(c: Context, cwd: String): String {
+    val projectsRoot = File(c.filesDir, "projects").apply { mkdirs() }.canonicalFile
+    val normalized = cwd.trim()
+    val target = when {
+      normalized.isBlank() || normalized == "/root/project" -> projectsRoot
+      normalized.startsWith("/root/project/") -> {
+        val rel = normalized.removePrefix("/root/project/").trimStart('/')
+        File(projectsRoot, rel).canonicalFile
+      }
+      else -> File(normalized).canonicalFile
+    }
+    if (normalized == "/root/project" || normalized.startsWith("/root/project/")) {
+      if (target != projectsRoot && !target.path.startsWith(projectsRoot.path + File.separator)) {
+        return projectsRoot.absolutePath
+      }
+    }
+    runCatching { target.mkdirs() }
+    return target.absolutePath
+  }
+
+  private fun ensureOpencodeCaBundle(c: Context): String? {
+    return try {
+      val sslDir = File(opencodeHomeDir(c), "etc/ssl")
+      sslDir.mkdirs()
+      val out = File(sslDir, "ca-bundle.pem")
+      val parts = LinkedHashSet<String>()
+      var count = 0
+      val sysDir = File("/system/etc/security/cacerts")
+      sysDir.listFiles()?.sortedBy { it.name }?.forEach { f ->
+        if (f.isFile) {
+          val text = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()?.trim()
+          if (!text.isNullOrEmpty()) {
+            count++
+            parts.add(text)
+          }
+        }
+      }
+      val debianCa = File(rootfsDir(c), "etc/ssl/certs/ca-certificates.crt")
+      if (debianCa.isFile) {
+        val text = runCatching { debianCa.readText(Charsets.UTF_8) }.getOrNull()?.trim()
+        if (!text.isNullOrEmpty()) {
+          count++
+          parts.add(text)
+        }
+      }
+      if (count == 0 || parts.isEmpty()) return null
+      val merged = parts.joinToString("\n") + "\n"
+      val marker = File(sslDir, ".bundle-id")
+      val id = "$count:${merged.length}"
+      if (!out.isFile || !marker.isFile || runCatching { marker.readText().trim() }.getOrNull() != id) {
+        writeText(out, merged)
+        writeText(marker, id)
+      }
+      out.absolutePath
+    } catch (_: Exception) {
+      null
+    }
+  }
 
   /**
-   * Installs the official OpenCode CLI (Bun-compiled Linux arm64 build) into the
-   * Debian guest. OpenCode speaks ACP natively (`opencode acp`) and supports
-   * OpenRouter as a first-class provider, so the same ACP client can drive it
-   * agentically with an OpenRouter key — no Google quota involved.
+   * Builds a native Android Bionic process for the standalone OpenCode CLI
+   * (`standalone-payload-v1`). Runs directly on the host with netd DNS — no
+   * proot required.
+   */
+  fun opencodeProcess(c: Context, args: List<String>, cwd: String): ProcessBuilder {
+    ensureOpencodeDirs(c)
+    val hostDir = File(hostWorkspacePath(c, cwd)).apply { mkdirs() }
+    val home = opencodeHomeDir(c).absolutePath
+    val pb = ProcessBuilder(args)
+    pb.directory(hostDir)
+    pb.redirectErrorStream(true)
+    val e = pb.environment()
+    e["HOME"] = home
+    e["XDG_DATA_HOME"] = "$home/.local/share"
+    e["XDG_CONFIG_HOME"] = "$home/.config"
+    e["XDG_CACHE_HOME"] = "$home/.cache"
+    e["XDG_STATE_HOME"] = "$home/.local/state"
+    e["TMPDIR"] = File(opencodeDir(c), "tmp").absolutePath
+    e["PATH"] = "/system/bin:/system/xbin:${File(opencodeDir(c), "bin").absolutePath}:${homeDir(c).absolutePath}"
+    e["TERM"] = "xterm-256color"
+    e.remove("LD_PRELOAD")
+    e.remove("LD_LIBRARY_PATH")
+    e.remove("PREFIX")
+    e.remove("TERMUX_VERSION")
+    val ca = ensureOpencodeCaBundle(c)
+    if (ca != null) {
+      e["SSL_CERT_FILE"] = ca
+      e["CURL_CA_BUNDLE"] = ca
+      e["GIT_SSL_CAINFO"] = ca
+      e["REQUESTS_CA_BUNDLE"] = ca
+      e["PIP_CERT"] = ca
+      e["NODE_EXTRA_CA_CERTS"] = ca
+      e["NPM_CONFIG_CAFILE"] = ca
+    }
+    val gh = c.getSharedPreferences("github_settings", Context.MODE_PRIVATE)
+      .getString("pat", null)
+    if (!gh.isNullOrBlank()) {
+      val token = gh.trim()
+      e["GH_TOKEN"] = token
+      val basic = Base64.encodeToString(
+        "x-access-token:$token".toByteArray(Charsets.UTF_8),
+        Base64.NO_WRAP
+      )
+      e["GIT_CONFIG_COUNT"] = "1"
+      e["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader"
+      e["GIT_CONFIG_VALUE_0"] = "AUTHORIZATION: basic $basic"
+    }
+    return pb
+  }
+
+  /**
+   * Downloads and installs the native Android ARM64 standalone OpenCode binary
+   * (`standalone-payload-v1/oc_pkg.bin`, ~57 MiB compressed). Speaks ACP
+   * natively (`opencode acp`) and runs directly on Android without proot.
    */
   fun ensureOpencode(c: Context, progress: (String) -> Unit): Boolean {
-    ensureDirs(c)
-    if (!extracted(c)) {
-      say(progress, "Debian rootfs is not installed yet — cannot install OpenCode")
-      return false
-    }
+    ensureOpencodeDirs(c)
     if (opencodeReady(c)) {
       say(progress, "OpenCode ${opencodeVersion(c) ?: "engine"} ready")
       return true
     }
-    val script = """
-      set -e
-      mkdir -p /usr/local/bin /root/.local/share/opencode /root/.config/opencode
-      rm -rf /tmp/ocx /tmp/oc.tgz
-      mkdir -p /tmp/ocx
-      curl -fL --retry 3 --connect-timeout 20 -o /tmp/oc.tgz "$OPENCODE_TARBALL"
-      tar -xzf /tmp/oc.tgz -C /tmp/ocx
-      bin="${'$'}(find /tmp/ocx -maxdepth 4 -type f -name opencode | head -n1)"
-      [ -n "${'$'}bin" ] || { echo "opencode binary not found in archive"; exit 3; }
-      mv "${'$'}bin" /usr/local/bin/opencode
-      chmod 755 /usr/local/bin/opencode
-      rm -rf /tmp/ocx /tmp/oc.tgz
-    """.trimIndent()
-    say(progress, "downloading OpenCode engine (~132 MB, one-time)...")
-    val out = StringBuilder()
-    val rc = runGuest(c, script + "\n/usr/local/bin/opencode --version", out, 1800)
-    if (rc != 0 || !opencodeReady(c)) {
-      say(progress, "OpenCode install failed (rc=$rc): ${out.toString().takeLast(400)}")
-      return false
+    val archive = File(c.cacheDir, "oc_pkg.bin")
+    val stage = File(c.cacheDir, "opencode-stage")
+    return try {
+      say(progress, "downloading standalone OpenCode engine (~57 MB, one-time)...")
+      downloadUrl(OPENCODE_PAYLOAD_URL, archive, progress, "OpenCode engine")
+      val actualSha = sha256(archive)
+      if (!actualSha.equals(OPENCODE_PAYLOAD_SHA256, ignoreCase = true)) {
+        archive.delete()
+        say(progress, "OpenCode checksum mismatch (got $actualSha)")
+        return false
+      }
+      if (stage.exists()) stage.deleteRecursively()
+      stage.mkdirs()
+      say(progress, "extracting standalone OpenCode engine...")
+      FileInputStream(archive).use { TarGz.extractAll(it, stage, true, progress) }
+      val binary = stage.walkTopDown().firstOrNull { it.isFile && it.name == "opencode" }
+      if (binary == null || !isElf(binary)) {
+        say(progress, "OpenCode payload did not contain a valid ELF binary")
+        return false
+      }
+      val dst = opencodePath(c)
+      dst.parentFile?.mkdirs()
+      if (dst.exists()) dst.delete()
+      if (!binary.renameTo(dst)) {
+        FileInputStream(binary).use { input ->
+          FileOutputStream(dst).use { output -> input.copyTo(output, 1 shl 16) }
+        }
+      }
+      makeExec(dst)
+      archive.delete()
+      stage.deleteRecursively()
+      val out = StringBuilder()
+      var p: Process? = null
+      val rc = try {
+        p = opencodeProcess(c, listOf(dst.absolutePath, "--version"), hostWorkspacePath(c, "/root/project")).start()
+        val finished = p.waitFor(20, TimeUnit.SECONDS)
+        if (!finished) {
+          p.destroyForcibly()
+          -1
+        } else {
+          out.append(readAll(p.inputStream))
+          p.exitValue()
+        }
+      } catch (e: Exception) {
+        out.append(e.toString())
+        -1
+      } finally {
+        if (p != null && p.isAlive) runCatching { p.destroyForcibly() }
+      }
+      if (rc != 0 || !opencodeReady(c)) {
+        say(progress, "OpenCode verification failed (rc=$rc): ${out.toString().takeLast(400)}")
+        return false
+      }
+      val version = out.lineSequence()
+        .map { it.trim() }
+        .lastOrNull { it.isNotEmpty() && !it.contains(' ') && it.first().isDigit() }
+        ?: "installed"
+      writeMarker(File(opencodeDir(c), ".opencode-version"), "$version\n")
+      say(progress, "OpenCode $version installed")
+      true
+    } catch (e: Exception) {
+      say(progress, "OpenCode install failed: ${e.message ?: e.javaClass.simpleName}")
+      runCatching { archive.delete() }
+      runCatching { stage.deleteRecursively() }
+      false
     }
-    val version = out.lineSequence()
-      .map { it.trim() }
-      .lastOrNull { it.isNotEmpty() && !it.contains(' ') && it.first().isDigit() }
-      ?: "installed"
-    writeMarker(File(dir(c), ".opencode-version"), "$version\n")
-    say(progress, "OpenCode $version installed")
-    return true
   }
 
   /**
-   * Writes the provider credentials and default model that OpenCode reads from
-   * the guest HOME (/root). Model must be a catalog id like
-   * `google/gemma-4-31b-it:free`; it is prefixed with the provider id.
+   * Writes the provider credentials and default model that the standalone
+   * OpenCode binary reads from its app-private HOME. Model must be a catalog
+   * id like `google/gemma-4-31b-it:free`; it is prefixed with the provider id.
    */
   fun writeOpencodeConfig(c: Context, openRouterKey: String, model: String): Boolean {
     if (openRouterKey.isBlank()) return false
     return try {
-      val authDir = File(rootfsDir(c), "root/.local/share/opencode")
-      val cfgDir = File(rootfsDir(c), "root/.config/opencode")
+      ensureOpencodeDirs(c)
+      val authDir = File(opencodeHomeDir(c), ".local/share/opencode")
+      val cfgDir = File(opencodeHomeDir(c), ".config/opencode")
       authDir.mkdirs()
       cfgDir.mkdirs()
       val authFile = File(authDir, "auth.json")
@@ -566,11 +734,30 @@ object Debian {
   }
 
   private fun downloadUrl(url: String, dst: File, progress: (String) -> Unit, label: String) {
-    val conn = URL(url).openConnection() as HttpURLConnection
-    conn.connectTimeout = 20_000
-    conn.readTimeout = 60_000
-    conn.useCaches = false
-    if (conn.responseCode != 200) throw IOException("$label HTTP ${conn.responseCode}")
+    var current = url
+    var conn: HttpURLConnection? = null
+    for (hop in 0 until 6) {
+      val c = URL(current).openConnection() as HttpURLConnection
+      c.connectTimeout = 20_000
+      c.readTimeout = 60_000
+      c.useCaches = false
+      c.instanceFollowRedirects = true
+      val code = c.responseCode
+      if (code in listOf(301, 302, 303, 307, 308)) {
+        val next = c.getHeaderField("Location")
+        c.disconnect()
+        if (next.isNullOrBlank()) throw IOException("$label redirect missing Location")
+        current = URL(URL(current), next).toString()
+        continue
+      }
+      if (code != 200) {
+        c.disconnect()
+        throw IOException("$label HTTP $code")
+      }
+      conn = c
+      break
+    }
+    if (conn == null) throw IOException("$label too many redirects")
     val total = conn.contentLengthLong
     val tmp = File(dst.parentFile, dst.name + ".part")
     conn.inputStream.use { input ->
@@ -587,8 +774,29 @@ object Debian {
         }
       }
     }
+    conn.disconnect()
     if (dst.exists()) dst.delete()
     if (!tmp.renameTo(dst)) throw IOException("$label rename failed")
+  }
+
+  private fun isElf(f: File): Boolean = try {
+    FileInputStream(f).use { input ->
+      val m = ByteArray(4)
+      input.read(m) == 4 && m[0] == 0x7f.toByte() && m[1] == 'E'.code.toByte() &&
+        m[2] == 'L'.code.toByte() && m[3] == 'F'.code.toByte()
+    }
+  } catch (_: Exception) {
+    false
+  }
+
+  private fun sha256(f: File): String {
+    val md = MessageDigest.getInstance("SHA-256")
+    FileInputStream(f).use { input ->
+      val buf = ByteArray(1 shl 20)
+      var n: Int
+      while (input.read(buf).also { n = it } > 0) md.update(buf, 0, n)
+    }
+    return md.digest().joinToString("") { b -> String.format("%02x", b) }
   }
 
   private fun sha512(f: File): String {
