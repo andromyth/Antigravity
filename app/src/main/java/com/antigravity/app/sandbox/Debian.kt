@@ -129,18 +129,33 @@ object Debian {
   }
 
   /**
-   * Builds a native Android Bionic process for the standalone OpenCode CLI
-   * (`standalone-payload-v1`). Runs directly on the host with netd DNS — no
-   * proot required.
+   * Builds a process for the standalone native Android ARM64 OpenCode binary
+   * (`standalone-payload-v1`). On Android 10+ (targetSdk 29+), SELinux denies
+   * direct `execute_no_trans` on `app_data_file` — so we launch the Bionic
+   * binary through the bundled `libproot.so` + `libloader.so` trampoline from
+   * `nativeLibraryDir` (no Debian rootfs required; host filesystem & netd DNS
+   * are used directly).
    */
   fun opencodeProcess(c: Context, args: List<String>, cwd: String): ProcessBuilder {
     ensureOpencodeDirs(c)
+    ensureDirs(c)
+    unpackBinaries(c)
     val hostDir = File(hostWorkspacePath(c, cwd)).apply { mkdirs() }
     val home = opencodeHomeDir(c).absolutePath
-    val pb = ProcessBuilder(args)
+    val argv = ArrayList<String>()
+    argv.add(prootPath(c).absolutePath)
+    argv.add("--kill-on-exit")
+    argv.add("--cwd=${hostDir.absolutePath}")
+    argv.addAll(args)
+    val pb = ProcessBuilder(argv)
     pb.directory(hostDir)
     pb.redirectErrorStream(true)
     val e = pb.environment()
+    e["PROOT_LOADER"] = loaderPath(c).absolutePath
+    e["PROOT_TMP_DIR"] = File(dir(c), "tmp").apply { mkdirs() }.absolutePath
+    e["LD_LIBRARY_PATH"] = ldLibraryPath(c)
+    e["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
+    if (useNoSeccomp(c)) e["PROOT_NO_SECCOMP"] = "1" else e.remove("PROOT_NO_SECCOMP")
     e["HOME"] = home
     e["XDG_DATA_HOME"] = "$home/.local/share"
     e["XDG_CONFIG_HOME"] = "$home/.config"
@@ -150,7 +165,6 @@ object Debian {
     e["PATH"] = "/system/bin:/system/xbin:${File(opencodeDir(c), "bin").absolutePath}:${homeDir(c).absolutePath}"
     e["TERM"] = "xterm-256color"
     e.remove("LD_PRELOAD")
-    e.remove("LD_LIBRARY_PATH")
     e.remove("PREFIX")
     e.remove("TERMUX_VERSION")
     val ca = ensureOpencodeCaBundle(c)
