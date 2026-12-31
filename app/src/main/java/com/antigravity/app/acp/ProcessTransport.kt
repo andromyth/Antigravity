@@ -41,8 +41,9 @@ class ProcessTransport(
     process = p
     Thread({
       try {
-        val err = p.errorStream.readBytes().toString(Charsets.UTF_8)
-        if (err.isNotBlank()) android.util.Log.w("antigravity-agy", err)
+        p.errorStream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
+          if (line.isNotBlank()) android.util.Log.w("antigravity-agy", line)
+        }
       } catch (_: Exception) {}
     }, "antigravity-agy-stderr").apply {
       isDaemon = true

@@ -156,6 +156,17 @@ object Debian {
     e["LD_LIBRARY_PATH"] = ldLibraryPath(c)
     e["PROOT_IGNORE_MISSING_BINDINGS"] = "1"
     if (useNoSeccomp(c)) e["PROOT_NO_SECCOMP"] = "1" else e.remove("PROOT_NO_SECCOMP")
+    val pp = ProxyServer.ensureStarted(c)
+    if (pp > 0) {
+      val px = "http://127.0.0.1:$pp"
+      e["http_proxy"] = px
+      e["https_proxy"] = px
+      e["HTTP_PROXY"] = px
+      e["HTTPS_PROXY"] = px
+      val no = "127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16"
+      e["no_proxy"] = no
+      e["NO_PROXY"] = no
+    }
     e["HOME"] = home
     e["XDG_DATA_HOME"] = "$home/.local/share"
     e["XDG_CONFIG_HOME"] = "$home/.config"

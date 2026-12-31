@@ -108,7 +108,8 @@ object ProxyServer {
       }
       client.soTimeout = 0
       if (reqline.regionMatches(0, "CONNECT ", 0, 8, ignoreCase = true)) {
-        doConnect(client, input, reqline.substring(8).trim())
+        val target = reqline.substring(8).trim().substringBefore(' ')
+        doConnect(client, input, target)
       } else {
         doPlainHttp(client, input, reqline, headers.toString())
       }
